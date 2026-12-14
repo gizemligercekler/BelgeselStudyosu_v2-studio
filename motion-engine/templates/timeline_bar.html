@@ -1,0 +1,636 @@
+<!DOCTYPE html>
+<html lang="tr" data-cinema-v6="1">
+<head>
+<meta charset="UTF-8" />
+<title>Timeline Bar v6 — BelgeselStudyosu v2</title>
+<link rel="stylesheet" href="../cinema_v5/cinema_v5_kit.css" />
+<script src="../cinema_v5/cinema_v5_runtime.js"></script>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    background: var(--theme-bg, #070B13);
+    color: var(--theme-ink, #F1F5F9);
+    font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .stage {
+    position: relative;
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    background:
+      radial-gradient(ellipse 80% 52% at 50% 54%, color-mix(in srgb, var(--theme-accent, #D9A043) 12%, transparent) 0%, color-mix(in srgb, var(--theme-surface, #121824) 60%, transparent) 58%, var(--theme-bg, #06090F) 100%),
+      linear-gradient(160deg, var(--theme-surface, #0D1422) 0%, var(--theme-bg, #060A12) 100%);
+  }
+
+  /* v3: Optional blurred atmospheric background photo */
+  .bg-photo-layer {
+    position: absolute;
+    inset: -34px;
+    width: calc(100% + 68px);
+    height: calc(100% + 68px);
+    object-fit: cover;
+    z-index: 0;
+    display: none;
+    filter: blur(11px) brightness(0.28) saturate(0.84);
+    will-change: transform;
+  }
+  .bg-photo-layer.is-ready {
+    display: block;
+  }
+
+  .bg-grid {
+    position: absolute;
+    inset: 0;
+    background-image:
+      linear-gradient(to right, rgba(217, 155, 38, 0.03) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(217, 155, 38, 0.03) 1px, transparent 1px);
+    background-size: 96px 96px;
+    pointer-events: none;
+  }
+
+  .grain {
+    position: absolute;
+    inset: 0;
+    opacity: 0.055;
+    pointer-events: none;
+    mix-blend-mode: overlay;
+  }
+
+  .vignette {
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(ellipse 82% 76% at 50% 50%, transparent 48%, rgba(2, 4, 9, 0.8) 100%);
+    pointer-events: none;
+    z-index: 25;
+  }
+
+  .header {
+    position: absolute;
+    top: 70px;
+    left: 110px;
+    right: 110px;
+    z-index: 10;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    padding-bottom: 22px;
+  }
+
+  .eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: 0.22em;
+    text-transform: uppercase;
+    color: #E3AA3B;
+    margin-bottom: 10px;
+  }
+  .eyebrow-bar { width: 32px; height: 3px; background: #D99B26; border-radius: 2px; }
+
+  .title {
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 50px;
+    font-weight: 600;
+    color: #F8FAFC;
+    line-height: 1.12;
+  }
+
+  .title.is-empty {
+    display: none;
+  }
+
+  .span-badge {
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 18px;
+    letter-spacing: 0.1em;
+    color: #F5CE75;
+    padding: 9px 18px;
+    border-radius: 5px;
+    border: 1px solid rgba(217, 155, 38, 0.36);
+    background: rgba(217, 155, 38, 0.09);
+  }
+
+  /* Timeline Axis Area with dynamic 2.5D virtual camera tracking */
+  .timeline-canvas {
+    position: absolute;
+    top: 230px;
+    left: 0;
+    width: 1920px;
+    height: 760px;
+    z-index: 10;
+    transform-origin: 960px 377px;
+    will-change: transform;
+  }
+
+  .event-node.is-active-focus .event-card {
+    border-color: rgba(248, 206, 98, 0.82);
+    box-shadow:
+      0 26px 62px rgba(0, 0, 0, 0.72),
+      0 0 38px rgba(245, 184, 46, 0.34);
+  }
+
+  .axis-track {
+    position: absolute;
+    top: 375px;
+    left: 130px;
+    width: 1660px;
+    height: 4px;
+    background: rgba(148, 163, 184, 0.22);
+    border-radius: 4px;
+  }
+
+  .axis-ticks {
+    position: absolute;
+    top: 370px;
+    left: 130px;
+    width: 1660px;
+    height: 14px;
+    background-image: repeating-linear-gradient(
+      to right,
+      rgba(217, 155, 38, 0.24) 0px,
+      rgba(217, 155, 38, 0.24) 1px,
+      transparent 1px,
+      transparent 33.2px
+    );
+    pointer-events: none;
+  }
+
+  .axis-beam {
+    position: absolute;
+    top: 374px;
+    left: 130px;
+    height: 6px;
+    width: 0px;
+    border-radius: 4px;
+    background: linear-gradient(90deg, #9A6314 0%, #D99B26 60%, #FFE69B 100%);
+    box-shadow: 0 0 24px rgba(217, 155, 38, 0.72), 0 0 8px rgba(255, 232, 160, 0.8);
+  }
+
+  .axis-head {
+    position: absolute;
+    top: 367px;
+    left: 130px;
+    width: 20px;
+    height: 20px;
+    margin-left: -10px;
+    border-radius: 50%;
+    background: #FFF7D6;
+    box-shadow: 0 0 22px 6px rgba(217, 155, 38, 0.85);
+    z-index: 16;
+  }
+
+  .event-node {
+    position: absolute;
+    top: 377px;
+    transform: translate(-50%, -50%);
+    z-index: 14;
+  }
+
+  .node-ring {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    border: 3px solid #D99B26;
+    background: #0B101B;
+    box-shadow: 0 0 18px rgba(217, 155, 38, 0.45);
+  }
+  .event-node.is-highlight .node-ring {
+    width: 30px;
+    height: 30px;
+    border-width: 4px;
+    border-color: #FCE08B;
+    background: #D99B26;
+    box-shadow: 0 0 28px rgba(244, 198, 92, 0.85);
+  }
+
+  .node-stem {
+    position: absolute;
+    left: 50%;
+    width: 2px;
+    margin-left: -1px;
+    background: linear-gradient(to bottom, rgba(217, 155, 38, 0.85), rgba(217, 155, 38, 0.25));
+    transform-origin: center bottom;
+  }
+  .event-node.pos-below .node-stem {
+    background: linear-gradient(to top, rgba(217, 155, 38, 0.85), rgba(217, 155, 38, 0.25));
+    transform-origin: center top;
+  }
+
+  .node-pulse {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 24px;
+    height: 24px;
+    margin-left: -12px;
+    margin-top: -12px;
+    border-radius: 50%;
+    border: 2px solid rgba(252, 224, 139, 0.85);
+    pointer-events: none;
+    opacity: 0;
+  }
+
+  .event-card {
+    position: absolute;
+    left: 50%;
+    width: 320px;
+    padding: 20px 22px;
+    border-radius: 10px;
+    border: 1px solid rgba(235, 184, 72, 0.24);
+    background: linear-gradient(165deg, rgba(16, 23, 36, 0.80) 0%, rgba(10, 14, 23, 0.88) 100%);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    box-shadow: 0 22px 52px rgba(0, 0, 0, 0.62), 0 1px 0 rgba(255, 240, 200, 0.08) inset;
+    text-align: center;
+    transform-origin: center center;
+  }
+
+  .event-node.is-highlight .event-card {
+    border-color: rgba(245, 198, 86, 0.72);
+    background:
+      radial-gradient(ellipse 90% 80% at 50% 0%, rgba(217, 155, 38, 0.2) 0%, transparent 72%),
+      linear-gradient(165deg, rgba(28, 25, 18, 0.96) 0%, rgba(13, 16, 25, 0.98) 100%);
+    box-shadow:
+      0 24px 58px rgba(0, 0, 0, 0.72),
+      0 0 36px rgba(217, 155, 38, 0.25);
+  }
+
+  .card-year {
+    display: inline-block;
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    color: #E8B13C;
+    margin-bottom: 10px;
+    padding: 3px 12px;
+    border-radius: 4px;
+    background: rgba(217, 155, 38, 0.12);
+    border: 1px solid rgba(217, 155, 38, 0.28);
+  }
+  .event-node.is-highlight .card-year {
+    background: #D99B26;
+    color: #0B0F17;
+    border-color: #FCE08B;
+  }
+
+  .card-label {
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 24px;
+    line-height: 1.32;
+    color: #F1F5F9;
+    font-weight: 500;
+  }
+  .event-node.is-highlight .card-label {
+    color: #FFF7DF;
+    font-weight: 600;
+  }
+</style>
+</head>
+<body>
+  <div class="stage">
+    <img id="bgPhoto" class="bg-photo-layer" alt="" />
+    <div class="bg-grid"></div>
+    <svg class="grain" width="1920" height="1080" xmlns="http://www.w3.org/2000/svg">
+      <filter id="g"><feTurbulence type="fractalNoise" baseFrequency="0.7" numOctaves="3" /><feColorMatrix type="saturate" values="0" /></filter>
+      <rect width="1920" height="1080" filter="url(#g)" />
+    </svg>
+
+    <header id="header" class="header">
+      <div>
+        <div class="eyebrow">
+          <span class="eyebrow-bar"></span>
+          <span>TARİHSEL KRONOLOJİ</span>
+        </div>
+        <h1 id="titleEl" class="title">Dönüm Noktaları</h1>
+      </div>
+      <div id="spanBadge" class="span-badge">KRONOLOJİ</div>
+    </header>
+
+    <div id="timelineCanvas" class="timeline-canvas">
+      <div class="axis-ticks"></div>
+      <div class="axis-track"></div>
+      <div id="axisBeam" class="axis-beam"></div>
+      <div id="axisHead" class="axis-head"></div>
+      <div id="eventsLayer"></div>
+    </div>
+
+    <canvas id="v6AtmosphereCanvas" class="cv6-atmosphere-canvas" width="1920" height="1080"></canvas>
+    <div class="cv6-gate-breathe"></div>
+    <div class="vignette"></div>
+  </div>
+
+<script>
+(function () {
+  const DEFAULT_DATA = {
+    title: "Roma'dan Bizans'a Tarihsel Dönüm Noktaları",
+    events: [
+      { year: "M.Ö. 27", label: "Roma İmparatorluğu'nun Kuruluşu" },
+      { year: "M.S. 313", label: "Milano Fermanı İlan Edildi" },
+      { year: "M.S. 325", label: "Birinci İznik Konsili", highlight: true },
+      { year: "M.S. 330", label: "Konstantinopolis Başkent Oldu" },
+      { year: "M.S. 395", label: "İmparatorluğun İkiye Bölünmesi", highlight: true }
+    ]
+  };
+
+  const AXIS_LEFT = 130;
+  const AXIS_WIDTH = 1660;
+  let renderedNodes = [];
+  let spanRangeLabel = "";
+
+  function clamp01(x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
+  function easeOutCubic(x) { const t = clamp01(x); return 1 - Math.pow(1 - t, 3); }
+  function easeOutBack(x) {
+    const t = clamp01(x);
+    const c1 = 1.25;
+    const c3 = c1 + 1;
+    return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+  }
+  function easeInOutCubic(x) {
+    const t = clamp01(x);
+    return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+  }
+
+  const GENERIC_TITLE_RE = /^(?:sahne|scene|clip|klip|b[öo]l[üu]m\s*yok|b[öo]l[üu]m|k[ıi]s[ıi]m|kare|g[öo]rsel|slide|shot|part|untitled|ba[şs]l[ıi]ks[ıi]z|tarihsel\s+sahne|belgesel\s+sahnesi)\s*(?:#|no\.?)?\s*\d*$/i;
+  function sanitizeCleanTitle(raw) {
+    const clean = String(raw || "").replace(/\s+/g, " ").trim();
+    return !clean || GENERIC_TITLE_RE.test(clean) ? "" : clean;
+  }
+
+  function initMotion(rawData) {
+    const isStandaloneDemo = rawData == null;
+    const data = isStandaloneDemo ? Object.assign({}, DEFAULT_DATA) : Object.assign({}, rawData);
+
+    // v3: Optional blurred atmospheric background photo
+    const bgPhoto = document.getElementById("bgPhoto");
+    const bgSrc = String(data.imageDataUri || data.backgroundImageDataUri || data.imagePath || data.backgroundImage || "").trim();
+    bgPhoto.classList.remove("is-ready");
+    bgPhoto.onload = () => { if (bgPhoto.naturalWidth > 0) bgPhoto.classList.add("is-ready"); };
+    bgPhoto.onerror = () => { bgPhoto.classList.remove("is-ready"); bgPhoto.removeAttribute("src"); };
+    if (bgSrc) {
+      bgPhoto.src = bgSrc;
+      if (bgPhoto.complete && bgPhoto.naturalWidth > 0) bgPhoto.classList.add("is-ready");
+    } else {
+      bgPhoto.removeAttribute("src");
+    }
+
+    const rawEvents = Array.isArray(data.events) ? data.events : [];
+    const events = rawEvents
+      .map(ev => ({
+        year: String(ev?.year || "").trim() || "Dönem",
+        label: sanitizeCleanTitle(ev?.label || "") || "Tarihsel Olay",
+        highlight: Boolean(ev?.highlight)
+      }))
+      .slice(0, 7);
+    const list = events.length > 0 ? events : DEFAULT_DATA.events;
+
+    const titleEl = document.getElementById("titleEl");
+    const cleanTitle = sanitizeCleanTitle(data.title || (isStandaloneDemo ? DEFAULT_DATA.title : ""));
+    if (cleanTitle) {
+      titleEl.classList.remove("is-empty");
+      titleEl.textContent = cleanTitle;
+    } else {
+      titleEl.classList.add("is-empty");
+      titleEl.textContent = "";
+    }
+    const badge = document.getElementById("spanBadge");
+    spanRangeLabel = list.length >= 2
+      ? `${list[0].year}  →  ${list[list.length - 1].year}`
+      : list[0].year;
+    badge.textContent = spanRangeLabel;
+
+    const layer = document.getElementById("eventsLayer");
+    layer.innerHTML = "";
+    renderedNodes = [];
+
+    const n = list.length;
+    const padFrac = n <= 2 ? 0.22 : n === 3 ? 0.14 : 0.08;
+    const cardW = n >= 6 ? 275 : n === 5 ? 305 : 340;
+    const stemH = 74;
+
+    list.forEach((ev, idx) => {
+      const frac = n === 1 ? 0.5 : padFrac + (idx / (n - 1)) * (1 - 2 * padFrac);
+      const xPx = AXIS_LEFT + frac * AXIS_WIDTH;
+      const isAbove = idx % 2 === 0;
+
+      const node = document.createElement("div");
+      node.className = `event-node ${isAbove ? "pos-above" : "pos-below"}${ev.highlight ? " is-highlight" : ""}`;
+      node.style.left = `${xPx.toFixed(1)}px`;
+
+      const pulse = document.createElement("div");
+      pulse.className = "node-pulse";
+
+      const ring = document.createElement("div");
+      ring.className = "node-ring";
+
+      const stem = document.createElement("div");
+      stem.className = "node-stem";
+      stem.style.height = `${stemH}px`;
+      if (isAbove) {
+        stem.style.bottom = "14px";
+      } else {
+        stem.style.top = "14px";
+      }
+
+      const card = document.createElement("div");
+      card.className = "event-card";
+      card.style.width = `${cardW}px`;
+      card.style.marginLeft = `${(-cardW / 2).toFixed(1)}px`;
+      if (isAbove) {
+        card.style.bottom = `${stemH + 22}px`;
+      } else {
+        card.style.top = `${stemH + 22}px`;
+      }
+
+      const yearEl = document.createElement("div");
+      yearEl.className = "card-year";
+      yearEl.textContent = ev.year;
+
+      const labelEl = document.createElement("div");
+      labelEl.className = "card-label";
+      labelEl.textContent = ev.label;
+
+      card.classList.add("cv6-specular");
+      card.appendChild(yearEl);
+      card.appendChild(labelEl);
+      node.appendChild(stem);
+      node.appendChild(card);
+      node.appendChild(pulse);
+      node.appendChild(ring);
+      layer.appendChild(node);
+
+      const yearMatch = String(ev.year || "").match(/^(.*?)(\d{1,5})(.*)$/);
+      const yearNum = yearMatch ? Number(yearMatch[2]) : null;
+      const yearPrefix = yearMatch ? yearMatch[1] : "";
+      const yearSuffix = yearMatch ? yearMatch[3] : "";
+
+      renderedNodes.push({
+        frac,
+        xPx,
+        isAbove,
+        highlight: ev.highlight,
+        rawYear: ev.year,
+        yearNum,
+        yearPrefix,
+        yearSuffix,
+        yearEl,
+        node,
+        pulse,
+        ring,
+        stem,
+        card
+      });
+    });
+
+    setTime(0, 5);
+  }
+
+  function setTime(t, duration) {
+    const time = Number(t) || 0;
+    const dur = Math.max(0.5, Number(duration) || 5.0);
+    const p = clamp01(time / dur);
+    const v6 = window.CinemaV6;
+
+    // Subtle CinemaV6 archival atmosphere (purely deterministic)
+    const atmoCanvas = document.getElementById("v6AtmosphereCanvas");
+    if (atmoCanvas && v6 && typeof v6.renderAtmosphere === "function") {
+      v6.renderAtmosphere(atmoCanvas, time, "golden", { intensity: 0.58 });
+    }
+
+    const bgPhoto = document.getElementById("bgPhoto");
+    if (bgPhoto && bgPhoto.classList.contains("is-ready")) {
+      bgPhoto.style.transform = `translate3d(${(-10 + 20 * p).toFixed(2)}px, 0, 0) scale(${(1.04 + 0.05 * p).toFixed(4)})`;
+    }
+
+    // Act 1 (0-25%): Header spring entrance
+    const hdrP = v6 ? v6.beat(time, 0, Math.min(0.65, dur * 0.20), "spring") : easeOutCubic(clamp01(time / Math.min(0.6, dur * 0.2)));
+    const hdr = document.getElementById("header");
+    hdr.style.opacity = clamp01(hdrP).toFixed(4);
+    hdr.style.transform = `translate3d(0, ${((1 - hdrP) * 20).toFixed(2)}px, 0)`;
+
+    // Act 2 (12%-78%): Axis progress beam
+    const beamStart = dur * 0.12;
+    const beamEnd = dur * 0.78;
+    const beamP = v6
+      ? v6.beat(time, beamStart, Math.max(beamStart + 0.35, beamEnd), "cubic")
+      : easeInOutCubic(clamp01((time - beamStart) / Math.max(0.35, beamEnd - beamStart)));
+
+    const beamW = AXIS_WIDTH * beamP;
+    document.getElementById("axisBeam").style.width = `${beamW.toFixed(2)}px`;
+    const head = document.getElementById("axisHead");
+    const headX = AXIS_LEFT + beamW;
+    head.style.left = `${headX.toFixed(2)}px`;
+    head.style.opacity = clamp01(beamP * 8).toFixed(4);
+
+    // Reveal each event node with CinemaV6 springOut + numeric year countUp
+    const revealSpan = 0.14;
+    let reachedNodes = 0;
+    let activeFocusIdx = 0;
+    renderedNodes.forEach((rn, idx) => {
+      const localP = clamp01((beamP - rn.frac + 0.03) / revealSpan);
+      if (localP > 0.1) {
+        reachedNodes += 1;
+        activeFocusIdx = idx;
+      }
+      const eased = v6 ? v6.easeOutExpo(localP) : easeOutCubic(localP);
+      const spring = v6 ? v6.springOut(localP) : easeOutBack(localP);
+
+      rn.ring.style.opacity = clamp01(eased * 1.8).toFixed(4);
+      const ringScale = 0.35 + 0.65 * spring;
+      rn.ring.style.transform = `scale(${ringScale.toFixed(4)})`;
+
+      // Expanding golden pulse ring on milestone arrival
+      const pulseP = clamp01((beamP - rn.frac + 0.01) / 0.22);
+      if (pulseP > 0 && pulseP < 1) {
+        rn.pulse.style.opacity = ((1 - pulseP) * 0.88).toFixed(4);
+        rn.pulse.style.transform = `scale(${(1 + 2.6 * (v6 ? v6.easeOutExpo(pulseP) : easeOutCubic(pulseP))).toFixed(4)})`;
+      } else {
+        rn.pulse.style.opacity = "0";
+      }
+
+      rn.stem.style.opacity = clamp01(eased).toFixed(4);
+      rn.stem.style.transform = `scaleY(${clamp01(eased).toFixed(4)})`;
+
+      const dir = rn.isAbove ? 1 : -1;
+      const offsetY = (1 - spring) * 28 * dir;
+      const baseScale = rn.highlight ? 1.07 : 1.0;
+      const cardScale = (0.90 + 0.10 * spring) * (rn.highlight ? (1.0 + 0.07 * eased) : 1.0);
+      rn.card.style.opacity = clamp01(eased).toFixed(4);
+      rn.card.style.transform = `translate3d(0, ${offsetY.toFixed(2)}px, 0) scale(${Math.min(baseScale * 1.04, cardScale).toFixed(4)})`;
+
+      // Smooth countUp on numeric year label when milestone unlocks
+      if (rn.yearEl && rn.yearNum !== null && v6 && typeof v6.countUp === "function") {
+        const startYear = Math.max(0, Math.round(rn.yearNum * 0.72));
+        const animatedNum = v6.countUp(localP, 0.05, 0.92, startYear, rn.yearNum, "int");
+        rn.yearEl.textContent = localP >= 0.95 ? rn.rawYear : `${rn.yearPrefix}${animatedNum}${rn.yearSuffix}`;
+      }
+    });
+
+    // Dynamic 3D Chronology Virtual Camera + continuous gentle breathing
+    const firstNode = renderedNodes[0] || { xPx: 960, isAbove: true };
+    const lastNode = renderedNodes[renderedNodes.length - 1] || firstNode;
+    const focusedNode = renderedNodes[activeFocusIdx] || firstNode;
+
+    renderedNodes.forEach((rn, idx) => {
+      if (rn.node) {
+        if (idx === activeFocusIdx && p >= 0.10 && p <= 0.84) {
+          rn.node.classList.add("is-active-focus");
+        } else {
+          rn.node.classList.remove("is-active-focus");
+        }
+      }
+    });
+
+    let camScale = 1.0;
+    let targetX = 960;
+    let targetYOffset = 0;
+
+    if (p < 0.14) {
+      const zIn = v6 ? v6.easeInOutCubic(p / 0.14) : easeInOutCubic(p / 0.14);
+      camScale = 1.01 + 0.21 * zIn;
+      targetX = 960 + (firstNode.xPx - 960) * zIn;
+      targetYOffset = (firstNode.isAbove ? 34 : -34) * zIn;
+    } else if (p <= 0.78) {
+      camScale = 1.22 + Math.sin(time * 0.55) * 0.008;
+      const trackX = headX * 0.72 + focusedNode.xPx * 0.28;
+      targetX = trackX;
+      targetYOffset = focusedNode.isAbove ? 32 : -32;
+    } else {
+      const zOut = v6 ? v6.easeInOutCubic((p - 0.78) / 0.22) : easeInOutCubic((p - 0.78) / 0.22);
+      camScale = 1.22 - 0.19 * zOut;
+      targetX = lastNode.xPx + (960 - lastNode.xPx) * zOut;
+      targetYOffset = (lastNode.isAbove ? 32 : -32) * (1 - zOut);
+    }
+
+    const panX = Math.max(-290, Math.min(290, (960 - targetX) * 0.42 * ((camScale - 1.0) / 0.22))) + Math.sin(time * 0.4) * 3.5;
+    const panY = targetYOffset * ((camScale - 1.0) / 0.22) + Math.cos(time * 0.35) * 2.5;
+    const rotY = Math.sin(p * Math.PI * 1.4) * 1.35;
+    const rotX = Math.cos(p * Math.PI) * 0.85;
+    const tlCanvas = document.getElementById("timelineCanvas");
+    if (tlCanvas) {
+      tlCanvas.style.transform =
+        `perspective(1400px) translate3d(${panX.toFixed(2)}px, ${panY.toFixed(2)}px, 0) rotateX(${rotX.toFixed(3)}deg) rotateY(${rotY.toFixed(3)}deg) scale(${camScale.toFixed(5)})`;
+    }
+
+    const badge = document.getElementById("spanBadge");
+    if (badge && renderedNodes.length > 0) {
+      badge.textContent = `${spanRangeLabel}  ·  ${reachedNodes}/${renderedNodes.length}`;
+    }
+  }
+
+  window.initMotion = initMotion;
+  window.setTime = setTime;
+
+  initMotion(window.__MOTION_DATA__ !== undefined ? window.__MOTION_DATA__ : null);
+})();
+</script>
+</body>
+</html>

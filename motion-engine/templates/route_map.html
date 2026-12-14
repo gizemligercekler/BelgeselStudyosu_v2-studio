@@ -1,0 +1,1026 @@
+<!DOCTYPE html>
+<html lang="tr" data-cinema-v6="1">
+<head>
+<meta charset="UTF-8" />
+<title>Route Map v6 — BelgeselStudyosu v2</title>
+<link rel="stylesheet" href="../cinema_v5/cinema_v5_kit.css" />
+<script src="../cinema_v5/cinema_v5_runtime.js"></script>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    background: var(--theme-bg, #060B14);
+    color: var(--theme-ink, #F1F5F9);
+    font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .stage {
+    position: relative;
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    perspective: 1600px;
+    background:
+      radial-gradient(ellipse 84% 78% at 52% 52%, var(--theme-surface, #14253D) 0%, var(--theme-bg, #060C16) 100%);
+  }
+
+  /* Camera wrapper holding BOTH SVG terrain/route AND crisp HTML stop labels in 1:1 lockstep */
+  .map-camera {
+    position: absolute;
+    inset: 0;
+    width: 1920px;
+    height: 1080px;
+    transform-origin: 960px 540px;
+    transform-style: preserve-3d;
+    will-change: transform;
+  }
+
+  #mapSvg {
+    position: absolute;
+    inset: 0;
+    width: 1920px;
+    height: 1080px;
+    display: block;
+    overflow: visible;
+  }
+
+  /* HTML overlay for never-truncated, cleanly wrapped stop label cards */
+  #stopsOverlay {
+    position: absolute;
+    inset: 0;
+    width: 1920px;
+    height: 1080px;
+    pointer-events: none;
+    z-index: 12;
+  }
+
+  .stop-label-anchor {
+    position: absolute;
+    left: 0;
+    top: 0;
+    opacity: 0;
+    will-change: transform, opacity;
+  }
+
+  .stop-card {
+    position: relative;
+    width: max-content;
+    max-width: 310px;
+    min-width: 120px;
+    padding: 10px 18px 11px 18px;
+    border-radius: 7px;
+    background: color-mix(in srgb, var(--theme-surface, #070C16) 92%, transparent);
+    border: 1.5px solid color-mix(in srgb, var(--theme-accent, #E2AA3B) 65%, transparent);
+    box-shadow:
+      0 14px 36px rgba(0, 0, 0, 0.68),
+      0 0 18px color-mix(in srgb, var(--theme-glow, #D99B26) 18%, transparent);
+    text-align: center;
+    overflow-wrap: break-word;
+    word-wrap: break-word;
+  }
+
+  .stop-name {
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 22px;
+    font-weight: 600;
+    line-height: 1.24;
+    color: #F8FAFC;
+    white-space: normal;
+    overflow-wrap: break-word;
+    word-break: normal;
+  }
+
+  .stop-year {
+    margin-top: 4px;
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: #EBB649;
+    white-space: normal;
+  }
+
+  .grain {
+    position: absolute;
+    inset: 0;
+    opacity: 0.055;
+    pointer-events: none;
+    mix-blend-mode: overlay;
+    z-index: 16;
+  }
+
+  .vignette {
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(ellipse 82% 76% at 50% 50%, transparent 46%, rgba(2, 5, 11, 0.84) 100%);
+    pointer-events: none;
+    z-index: 20;
+  }
+
+  /* Decorative outer cartographic border */
+  .map-frame {
+    position: absolute;
+    inset: 30px;
+    border: 1px solid rgba(217, 155, 38, 0.30);
+    pointer-events: none;
+    z-index: 18;
+  }
+  .map-frame::after {
+    content: "";
+    position: absolute;
+    inset: 6px;
+    border: 1px solid rgba(217, 155, 38, 0.13);
+  }
+
+  /* Top-Left Documentary Title Cartouche */
+  .cartouche {
+    position: absolute;
+    top: 60px;
+    left: 66px;
+    max-width: 680px;
+    padding: 20px 28px 22px 28px;
+    border-radius: 7px;
+    border: 1px solid rgba(217, 155, 38, 0.40);
+    border-left: 5px solid #E2AA3B;
+    background: rgba(7, 12, 22, 0.88);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+    z-index: 24;
+  }
+
+  .region-label {
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.22em;
+    text-transform: uppercase;
+    color: #E7B247;
+    margin-bottom: 7px;
+  }
+
+  .map-title {
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 36px;
+    font-weight: 600;
+    line-height: 1.2;
+    color: #F8FAFC;
+    white-space: normal;
+  }
+
+  .map-title.is-empty {
+    display: none;
+  }
+
+  /* Bottom-Left Scale Bar */
+  .scale-bar {
+    position: absolute;
+    bottom: 60px;
+    left: 66px;
+    z-index: 24;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 18px;
+    border-radius: 6px;
+    border: 1px solid rgba(217, 155, 38, 0.25);
+    background: rgba(7, 12, 22, 0.82);
+  }
+  .scale-meta {
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 13px;
+    letter-spacing: 0.16em;
+    color: rgba(226, 232, 240, 0.78);
+  }
+  .scale-segments {
+    display: flex;
+    width: 196px;
+    height: 7px;
+    border: 1px solid rgba(217, 155, 38, 0.58);
+  }
+  .scale-segments span { flex: 1; }
+  .scale-segments span:nth-child(odd) { background: rgba(226, 170, 59, 0.8); }
+  .scale-segments span:nth-child(even) { background: transparent; }
+
+  /* v3: Optional subtle dark background texture photo */
+  .map-bg-photo {
+    position: absolute;
+    inset: -30px;
+    width: calc(100% + 60px);
+    height: calc(100% + 60px);
+    object-fit: cover;
+    display: none;
+    opacity: 0.22;
+    filter: blur(6px) saturate(0.72) brightness(0.65);
+    z-index: 0;
+    pointer-events: none;
+  }
+  .map-bg-photo.is-ready {
+    display: block;
+  }
+
+  /* v3: Active Stop Mini Info Card (Bottom-Center) */
+  .active-stop-card {
+    position: absolute;
+    bottom: 58px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 24;
+    display: inline-flex;
+    align-items: center;
+    gap: 18px;
+    padding: 13px 26px;
+    border-radius: 999px;
+    background: rgba(7, 12, 22, 0.84);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid rgba(235, 184, 72, 0.45);
+    box-shadow: 0 18px 46px rgba(0, 0, 0, 0.65), 0 0 24px rgba(217, 155, 38, 0.14);
+    opacity: 0;
+  }
+  .active-stop-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #F6CB70;
+    box-shadow: 0 0 12px rgba(246, 203, 112, 0.9);
+    flex-shrink: 0;
+  }
+  .active-stop-name {
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 21px;
+    font-weight: 600;
+    color: #FFFBF0;
+  }
+  .active-stop-year {
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: #F2BE4E;
+    padding-left: 14px;
+    border-left: 1px solid rgba(255, 255, 255, 0.15);
+  }
+  .active-stop-year.is-empty {
+    display: none;
+  }
+
+  /* Bottom-Right Elegant Compass Rose */
+  .compass-box {
+    position: absolute;
+    bottom: 54px;
+    right: 64px;
+    width: 152px;
+    height: 152px;
+    z-index: 24;
+    opacity: 0.92;
+  }
+</style>
+</head>
+<body>
+  <div class="stage">
+    <img id="mapBgPhoto" class="map-bg-photo" alt="" />
+    <div id="mapCamera" class="map-camera">
+      <svg id="mapSvg" viewBox="0 0 1920 1080" xmlns="http://www.w3.org/2000/svg"></svg>
+      <div id="stopsOverlay"></div>
+    </div>
+
+    <svg class="grain" width="1920" height="1080" xmlns="http://www.w3.org/2000/svg">
+      <filter id="g"><feTurbulence type="fractalNoise" baseFrequency="0.65" numOctaves="3" /><feColorMatrix type="saturate" values="0" /></filter>
+      <rect width="1920" height="1080" filter="url(#g)" />
+    </svg>
+
+    <div class="map-frame"></div>
+
+    <div id="cartouche" class="cartouche">
+      <div id="regionEl" class="region-label">TARİHSEL COĞRAFYA</div>
+      <h1 id="titleEl" class="map-title">Tarihsel Rota</h1>
+    </div>
+
+    <div class="scale-bar">
+      <span id="stopCounter" class="scale-meta">ROTA İZLENİYOR</span>
+      <div class="scale-segments"><span></span><span></span><span></span><span></span></div>
+    </div>
+
+    <div id="activeStopCard" class="active-stop-card">
+      <span class="active-stop-dot"></span>
+      <span id="activeStopName" class="active-stop-name"></span>
+      <span id="activeStopYear" class="active-stop-year"></span>
+    </div>
+
+    <svg class="compass-box" viewBox="0 0 160 160" xmlns="http://www.w3.org/2000/svg">
+      <circle cx="80" cy="80" r="68" fill="rgba(7, 12, 22, 0.78)" stroke="rgba(217, 155, 38, 0.45)" stroke-width="1.4" />
+      <circle cx="80" cy="80" r="59" fill="none" stroke="rgba(217, 155, 38, 0.24)" stroke-width="1" stroke-dasharray="2 5" />
+      <circle cx="80" cy="80" r="46" fill="none" stroke="rgba(217, 155, 38, 0.16)" stroke-width="1" />
+      <!-- Intercardinal subtle rays -->
+      <polygon points="118,42 86,74 80,80 74,74" fill="rgba(217, 155, 38, 0.28)" />
+      <polygon points="42,42 74,74 80,80 74,86" fill="rgba(217, 155, 38, 0.22)" />
+      <polygon points="118,118 86,86 80,80 86,74" fill="rgba(217, 155, 38, 0.22)" />
+      <polygon points="42,118 74,86 80,80 86,86" fill="rgba(217, 155, 38, 0.28)" />
+      <!-- Cardinal points -->
+      <polygon points="80,20 88,71 80,80 72,71" fill="#F0BE4C" />
+      <polygon points="80,140 88,89 80,80 72,89" fill="rgba(217, 155, 38, 0.36)" />
+      <polygon points="140,80 89,88 80,80 89,72" fill="rgba(217, 155, 38, 0.56)" />
+      <polygon points="20,80 71,88 80,80 71,72" fill="rgba(217, 155, 38, 0.56)" />
+      <circle cx="80" cy="80" r="5.5" fill="#FFF6D6" stroke="#D99B26" stroke-width="1.5" />
+      <text x="80" y="15" fill="#FCE08B" font-family="Georgia, serif" font-size="14" font-weight="700" text-anchor="middle">K</text>
+      <text x="80" y="156" fill="rgba(226,232,240,0.62)" font-family="Georgia, serif" font-size="12" text-anchor="middle">G</text>
+      <text x="151" y="84" fill="rgba(226,232,240,0.62)" font-family="Georgia, serif" font-size="12" text-anchor="middle">D</text>
+      <text x="9" y="84" fill="rgba(226,232,240,0.62)" font-family="Georgia, serif" font-size="12" text-anchor="middle">B</text>
+    </svg>
+
+    <canvas id="v6AtmosphereCanvas" class="cv6-atmosphere-canvas" width="1920" height="1080"></canvas>
+    <div class="cv6-gate-breathe"></div>
+    <div class="vignette"></div>
+  </div>
+
+<script>
+(function () {
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const DEFAULT_DATA = {
+    title: "Yukarı Mezopotamya ve Bereketli Hilal",
+    region: "Anadolu & Mezopotamya",
+    stops: [
+      { name: "Göbeklitepe", year: "M.Ö. 9600", x: 32, y: 42 },
+      { name: "Karahantepe", year: "M.Ö. 9400", x: 46, y: 46 },
+      { name: "Fırat Vadisi", year: "M.Ö. 8500", x: 60, y: 58 },
+      { name: "Eridu & Sümer", year: "M.Ö. 5400", x: 78, y: 68 }
+    ]
+  };
+
+  let state = {
+    routePath: null,
+    routeDashPath: null,
+    routeLen: 0,
+    leadDot: null,
+    leadHalo: null,
+    stopNodes: [],
+    pts: [],
+    totalStops: 0
+  };
+
+  function clamp01(x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
+  function easeOutCubic(x) { const t = clamp01(x); return 1 - Math.pow(1 - t, 3); }
+  function easeInOutCubic(x) {
+    const t = clamp01(x);
+    return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+  }
+
+  function svgEl(tag, attrs, textContent) {
+    const el = document.createElementNS(SVG_NS, tag);
+    if (attrs) {
+      for (const [k, v] of Object.entries(attrs)) {
+        el.setAttribute(k, String(v));
+      }
+    }
+    if (textContent !== undefined) el.textContent = String(textContent);
+    return el;
+  }
+
+  function drawRichTopographicMap(svg) {
+    const defs = svgEl("defs");
+
+    const routeGlow = svgEl("filter", { id: "routeGlow", x: "-25%", y: "-25%", width: "150%", height: "150%" });
+    routeGlow.appendChild(svgEl("feGaussianBlur", { stdDeviation: "6.5", result: "blur" }));
+    const merge = svgEl("feMerge");
+    merge.appendChild(svgEl("feMergeNode", { in: "blur" }));
+    merge.appendChild(svgEl("feMergeNode", { in: "SourceGraphic" }));
+    routeGlow.appendChild(merge);
+    defs.appendChild(routeGlow);
+
+    const riverGlow = svgEl("filter", { id: "riverGlow", x: "-10%", y: "-10%", width: "120%", height: "120%" });
+    riverGlow.appendChild(svgEl("feGaussianBlur", { stdDeviation: "3.2", result: "rblur" }));
+    const rmerge = svgEl("feMerge");
+    rmerge.appendChild(svgEl("feMergeNode", { in: "rblur" }));
+    rmerge.appendChild(svgEl("feMergeNode", { in: "SourceGraphic" }));
+    riverGlow.appendChild(rmerge);
+    defs.appendChild(riverGlow);
+
+    const seaGrad = svgEl("radialGradient", { id: "seaGrad", cx: "28%", cy: "72%", r: "78%" });
+    seaGrad.appendChild(svgEl("stop", { offset: "0%", "stop-color": "#0F243B", "stop-opacity": "0.9" }));
+    seaGrad.appendChild(svgEl("stop", { offset: "100%", "stop-color": "#070E1A", "stop-opacity": "0.95" }));
+    defs.appendChild(seaGrad);
+
+    const landBase = svgEl("linearGradient", { id: "landBase", x1: "0%", y1: "0%", x2: "100%", y2: "100%" });
+    landBase.appendChild(svgEl("stop", { offset: "0%", "stop-color": "#1E2A3C", "stop-opacity": "0.92" }));
+    landBase.appendChild(svgEl("stop", { offset: "55%", "stop-color": "#17202E", "stop-opacity": "0.94" }));
+    landBase.appendChild(svgEl("stop", { offset: "100%", "stop-color": "#111824", "stop-opacity": "0.96" }));
+    defs.appendChild(landBase);
+
+    const plateauGrad = svgEl("radialGradient", { id: "plateauGrad", cx: "52%", cy: "42%", r: "52%" });
+    plateauGrad.appendChild(svgEl("stop", { offset: "0%", "stop-color": "#2E3542", "stop-opacity": "0.62" }));
+    plateauGrad.appendChild(svgEl("stop", { offset: "65%", "stop-color": "#1D2634", "stop-opacity": "0.42" }));
+    plateauGrad.appendChild(svgEl("stop", { offset: "100%", "stop-color": "#131C2A", "stop-opacity": "0" }));
+    defs.appendChild(plateauGrad);
+
+    const highlandGrad = svgEl("radialGradient", { id: "highlandGrad", cx: "46%", cy: "36%", r: "40%" });
+    highlandGrad.appendChild(svgEl("stop", { offset: "0%", "stop-color": "#3C3830", "stop-opacity": "0.48" }));
+    highlandGrad.appendChild(svgEl("stop", { offset: "100%", "stop-color": "#1F2633", "stop-opacity": "0" }));
+    defs.appendChild(highlandGrad);
+
+    svg.appendChild(defs);
+
+    // 1. Deep ocean / coastal water backdrop (extended bleed for 1.55x 2.5D camera zoom/pan)
+    svg.appendChild(svgEl("rect", { x: -720, y: -480, width: 3360, height: 2040, fill: "url(#seaGrad)" }));
+
+    // Subtle bathymetry coastal ripple lines in sea areas
+    const bathyPaths = [
+      "M -40 720 C 160 660, 320 790, 560 860 C 780 925, 1020 980, 1280 940 C 1540 900, 1740 830, 1960 880",
+      "M -40 780 C 190 735, 360 855, 620 920 C 860 980, 1100 1030, 1380 990 C 1620 955, 1790 895, 1960 940",
+      "M -40 160 C 210 110, 440 190, 720 130 C 1020 65, 1320 140, 1620 88 C 1790 58, 1880 110, 1960 155"
+    ];
+    bathyPaths.forEach((d, idx) => {
+      svg.appendChild(svgEl("path", {
+        d,
+        fill: "none",
+        stroke: `rgba(96, 165, 250, ${(0.075 - idx * 0.015).toFixed(3)})`,
+        "stroke-width": "1.2",
+        "stroke-dasharray": "6 8"
+      }));
+    });
+
+    // 2. Stylized continental landmass with coastal shelf & multi-layer elevation relief
+    const landmassD =
+      "M -60 220 C 110 155, 260 230, 460 195 C 670 158, 860 95, 1110 120 C 1340 142, 1530 85, 1760 118 C 1860 132, 1920 175, 1980 230 " +
+      "L 1980 860 C 1810 815, 1650 865, 1470 895 C 1270 928, 1080 835, 880 875 C 690 912, 530 825, 340 785 C 175 750, 75 680, -60 665 Z";
+
+    // Outer coastal shallow glow
+    svg.appendChild(svgEl("path", {
+      d: landmassD,
+      fill: "none",
+      stroke: "rgba(56, 189, 248, 0.14)",
+      "stroke-width": "16",
+      "stroke-linejoin": "round"
+    }));
+    // Main landmass fill + crisp shoreline
+    svg.appendChild(svgEl("path", {
+      d: landmassD,
+      fill: "url(#landBase)",
+      stroke: "rgba(217, 155, 38, 0.34)",
+      "stroke-width": "1.8"
+    }));
+
+    // Hypsometric elevation plateaus & topographic contour rings
+    const topoLayers = [
+      {
+        d: "M 90 280 C 310 215, 560 275, 830 220 C 1100 165, 1380 215, 1670 205 C 1810 200, 1875 355, 1825 535 C 1765 735, 1510 795, 1210 785 C 905 775, 650 820, 385 745 C 165 682, 35 455, 90 280 Z",
+        fill: "url(#plateauGrad)",
+        stroke: "rgba(217, 155, 38, 0.14)",
+        width: 1.2
+      },
+      {
+        d: "M 235 335 C 445 275, 680 325, 935 275 C 1185 225, 1440 270, 1620 355 C 1720 402, 1705 585, 1545 660 C 1320 765, 955 715, 665 725 C 405 734, 195 570, 235 335 Z",
+        fill: "none",
+        stroke: "rgba(217, 155, 38, 0.16)",
+        width: 1.15
+      },
+      {
+        d: "M 390 385 C 585 330, 810 375, 1045 332 C 1265 292, 1460 355, 1530 465 C 1595 568, 1455 645, 1235 660 C 975 678, 725 635, 515 648 C 345 658, 285 470, 390 385 Z",
+        fill: "url(#highlandGrad)",
+        stroke: "rgba(217, 155, 38, 0.20)",
+        width: 1.15
+      },
+      {
+        d: "M 545 430 C 715 385, 920 420, 1110 388 C 1275 360, 1390 438, 1365 525 C 1335 620, 1075 605, 835 608 C 625 610, 465 500, 545 430 Z",
+        fill: "none",
+        stroke: "rgba(232, 179, 64, 0.22)",
+        width: 1.05,
+        dash: "6 6"
+      },
+      // Secondary eastern highland massif contours
+      {
+        d: "M 1180 230 C 1340 190, 1540 215, 1665 295 C 1745 346, 1725 445, 1590 470 C 1425 500, 1245 425, 1175 345 C 1135 298, 1130 245, 1180 230 Z",
+        fill: "rgba(217, 155, 38, 0.04)",
+        stroke: "rgba(217, 155, 38, 0.16)",
+        width: 1.0
+      },
+      {
+        d: "M 1275 270 C 1395 245, 1525 268, 1595 322 C 1640 358, 1605 415, 1505 425 C 1385 438, 1280 375, 1255 325 C 1242 298, 1250 276, 1275 270 Z",
+        fill: "none",
+        stroke: "rgba(217, 155, 38, 0.18)",
+        width: 0.95
+      },
+      // Western ridge contours
+      {
+        d: "M 225 435 C 335 390, 480 410, 545 480 C 600 540, 535 630, 410 640 C 285 650, 185 570, 185 500 C 185 468, 200 446, 225 435 Z",
+        fill: "rgba(217, 155, 38, 0.035)",
+        stroke: "rgba(217, 155, 38, 0.15)",
+        width: 1.0
+      }
+    ];
+
+    topoLayers.forEach((layer) => {
+      svg.appendChild(svgEl("path", {
+        d: layer.d,
+        fill: layer.fill,
+        stroke: layer.stroke,
+        "stroke-width": String(layer.width),
+        "stroke-dasharray": layer.dash || ""
+      }));
+    });
+
+    // 3. Stylized ancient river valleys & tributaries (subtle teal/azure cartographic water veins)
+    const rivers = [
+      {
+        d: "M 740 165 C 785 260, 730 340, 825 435 C 915 525, 1020 570, 1145 660 C 1255 740, 1345 815, 1460 892",
+        width: 3.4,
+        opacity: 0.42
+      },
+      {
+        d: "M 985 155 C 1030 250, 1075 345, 1135 455 C 1190 555, 1275 640, 1365 735 C 1410 785, 1435 835, 1465 892",
+        width: 3.0,
+        opacity: 0.38
+      },
+      {
+        d: "M 420 210 C 445 315, 395 405, 455 510 C 505 595, 470 700, 425 800",
+        width: 2.2,
+        opacity: 0.28
+      },
+      {
+        d: "M 785 330 C 865 348, 925 385, 985 425",
+        width: 1.6,
+        opacity: 0.24
+      }
+    ];
+    rivers.forEach((rv) => {
+      // Soft valley basin tint under each river
+      svg.appendChild(svgEl("path", {
+        d: rv.d,
+        fill: "none",
+        stroke: "rgba(56, 189, 248, 0.09)",
+        "stroke-width": String(rv.width * 5.2),
+        "stroke-linecap": "round"
+      }));
+      // Crisp river channel
+      svg.appendChild(svgEl("path", {
+        d: rv.d,
+        fill: "none",
+        stroke: `rgba(125, 211, 252, ${rv.opacity})`,
+        "stroke-width": String(rv.width),
+        "stroke-linecap": "round",
+        filter: "url(#riverGlow)"
+      }));
+    });
+
+    // 4. Subtle cartographic mountain ridge ticks (hachures)
+    const ridgePoints = [
+      [620, 250], [665, 242], [712, 248], [1280, 282], [1330, 274], [1380, 286],
+      [340, 485], [385, 478], [430, 492], [1480, 360], [1525, 355]
+    ];
+    const hachureG = svgEl("g", { stroke: "rgba(217, 155, 38, 0.20)", "stroke-width": "1.2", fill: "none" });
+    ridgePoints.forEach(([rx, ry]) => {
+      hachureG.appendChild(svgEl("path", {
+        d: `M ${rx - 14} ${ry + 9} L ${rx} ${ry - 7} L ${rx + 14} ${ry + 9}`
+      }));
+    });
+    svg.appendChild(hachureG);
+
+    // 5. Fine lat/lon coordinate graticule grid
+    const gridGroup = svgEl("g");
+    for (let x = 160; x < 1920; x += 160) {
+      gridGroup.appendChild(svgEl("line", {
+        x1: x, y1: 38, x2: x, y2: 1042,
+        stroke: "rgba(148, 163, 184, 0.085)",
+        "stroke-width": "1"
+      }));
+      const lonDeg = Math.round(24 + (x / 1920) * 32);
+      gridGroup.appendChild(svgEl("text", {
+        x: x + 6, y: 54,
+        fill: "rgba(148, 163, 184, 0.34)",
+        "font-family": "Consolas, monospace",
+        "font-size": "12"
+      }, `${lonDeg}°D`));
+    }
+    for (let y = 140; y < 1040; y += 140) {
+      gridGroup.appendChild(svgEl("line", {
+        x1: 38, y1: y, x2: 1882, y2: y,
+        stroke: "rgba(148, 163, 184, 0.085)",
+        "stroke-width": "1"
+      }));
+      const latDeg = Math.round(44 - (y / 1080) * 20);
+      gridGroup.appendChild(svgEl("text", {
+        x: 48, y: y - 6,
+        fill: "rgba(148, 163, 184, 0.34)",
+        "font-family": "Consolas, monospace",
+        "font-size": "12"
+      }, `${latDeg}°K`));
+    }
+    svg.appendChild(gridGroup);
+  }
+
+  function mapCoordToCanvas(x0100, y0100) {
+    // Safe central cartographic area keeping away from cartouche & compass rose
+    const safeLeft = 240;
+    const safeRight = 1660;
+    const safeTop = 260;
+    const safeBottom = 840;
+    const cx = Math.max(0, Math.min(100, Number(x0100) || 50)) / 100;
+    const cy = Math.max(0, Math.min(100, Number(y0100) || 50)) / 100;
+    return {
+      x: safeLeft + cx * (safeRight - safeLeft),
+      y: safeTop + cy * (safeBottom - safeTop)
+    };
+  }
+
+  function buildSmoothRoutePath(pts) {
+    if (pts.length === 0) return "";
+    if (pts.length === 1) return `M ${pts[0].x.toFixed(2)} ${pts[0].y.toFixed(2)}`;
+    let d = `M ${pts[0].x.toFixed(2)} ${pts[0].y.toFixed(2)}`;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[Math.max(0, i - 1)];
+      const p1 = pts[i];
+      const p2 = pts[i + 1];
+      const p3 = pts[Math.min(pts.length - 1, i + 2)];
+
+      const cp1x = p1.x + (p2.x - p0.x) / 6;
+      const cp1y = p1.y + (p2.y - p0.y) / 6;
+      const cp2x = p2.x - (p3.x - p1.x) / 6;
+      const cp2y = p2.y - (p3.y - p1.y) / 6;
+
+      let adj1y = cp1y;
+      let adj2y = cp2y;
+      if (pts.length === 2) {
+        const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+        adj1y -= dist * 0.13;
+        adj2y -= dist * 0.13;
+      }
+
+      d += ` C ${cp1x.toFixed(2)} ${adj1y.toFixed(2)}, ${cp2x.toFixed(2)} ${adj2y.toFixed(2)}, ${p2.x.toFixed(2)} ${p2.y.toFixed(2)}`;
+    }
+    return d;
+  }
+
+  const GENERIC_TITLE_RE = /^(?:sahne|scene|clip|klip|b[öo]l[üu]m\s*yok|b[öo]l[üu]m|k[ıi]s[ıi]m|kare|g[öo]rsel|slide|shot|part|untitled|ba[şs]l[ıi]ks[ıi]z|tarihsel\s+sahne|belgesel\s+sahnesi)\s*(?:#|no\.?)?\s*\d*$/i;
+  function sanitizeCleanTitle(raw) {
+    const clean = String(raw || "").replace(/\s+/g, " ").trim();
+    return !clean || GENERIC_TITLE_RE.test(clean) ? "" : clean;
+  }
+
+  function initMotion(rawData) {
+    const isStandaloneDemo = rawData == null;
+    const data = isStandaloneDemo ? Object.assign({}, DEFAULT_DATA) : Object.assign({}, rawData);
+    const titleEl = document.getElementById("titleEl");
+    const cleanTitle = sanitizeCleanTitle(data.title || (isStandaloneDemo ? DEFAULT_DATA.title : ""));
+    if (cleanTitle) {
+      titleEl.classList.remove("is-empty");
+      titleEl.textContent = cleanTitle;
+    } else {
+      titleEl.classList.add("is-empty");
+      titleEl.textContent = "";
+    }
+    document.getElementById("regionEl").textContent = sanitizeCleanTitle(data.region || "") || DEFAULT_DATA.region;
+
+    const bgPhoto = document.getElementById("mapBgPhoto");
+    const bgSrc = String(data.imageDataUri || data.backgroundImageDataUri || data.imagePath || data.backgroundImage || "").trim();
+    bgPhoto.classList.remove("is-ready");
+    bgPhoto.onload = () => { if (bgPhoto.naturalWidth > 0) bgPhoto.classList.add("is-ready"); };
+    bgPhoto.onerror = () => { bgPhoto.classList.remove("is-ready"); bgPhoto.removeAttribute("src"); };
+    if (bgSrc) {
+      bgPhoto.src = bgSrc;
+      if (bgPhoto.complete && bgPhoto.naturalWidth > 0) bgPhoto.classList.add("is-ready");
+    } else {
+      bgPhoto.removeAttribute("src");
+    }
+
+    const rawStops = Array.isArray(data.stops) ? data.stops : [];
+    const cleaned = rawStops
+      .map((st, idx) => ({
+        name: String(st?.name || "").trim(),
+        year: String(st?.year || "").trim(),
+        x: Number.isFinite(Number(st?.x)) ? Number(st.x) : 20 + idx * 20,
+        y: Number.isFinite(Number(st?.y)) ? Number(st.y) : 50
+      }))
+      .filter(st => st.name)
+      .slice(0, 8);
+    const stops = cleaned.length >= 2 ? cleaned : DEFAULT_DATA.stops;
+
+    const svg = document.getElementById("mapSvg");
+    const overlay = document.getElementById("stopsOverlay");
+    svg.innerHTML = "";
+    overlay.innerHTML = "";
+
+    drawRichTopographicMap(svg);
+
+    const pts = stops.map(st => {
+      const pos = mapCoordToCanvas(st.x, st.y);
+      return { ...st, x: pos.x, y: pos.y };
+    });
+
+    const routeD = buildSmoothRoutePath(pts);
+
+    // Subtle dashed preview route underneath
+    svg.appendChild(svgEl("path", {
+      d: routeD,
+      fill: "none",
+      stroke: "rgba(217, 155, 38, 0.24)",
+      "stroke-width": "3",
+      "stroke-dasharray": "9 10"
+    }));
+
+    // Main animated glowing golden route path + dashed archival overlay
+    const routePath = svgEl("path", {
+      d: routeD,
+      fill: "none",
+      stroke: "#F4BD44",
+      "stroke-width": "5.5",
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      filter: "url(#routeGlow)"
+    });
+    svg.appendChild(routePath);
+
+    const routeDashPath = svgEl("path", {
+      d: routeD,
+      fill: "none",
+      stroke: "rgba(255, 246, 206, 0.72)",
+      "stroke-width": "2.2",
+      "stroke-linecap": "round",
+      "stroke-dasharray": "10 12",
+      opacity: "0.85"
+    });
+    svg.appendChild(routeDashPath);
+
+    const routeLen = routePath.getTotalLength ? routePath.getTotalLength() : 1200;
+    routePath.setAttribute("data-path-length", String(routeLen));
+    routePath.setAttribute("stroke-dasharray", String(routeLen));
+    routePath.setAttribute("stroke-dashoffset", String(routeLen));
+
+    const segDists = [0];
+    let totalDist = 0;
+    for (let i = 1; i < pts.length; i++) {
+      totalDist += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+      segDists.push(totalDist);
+    }
+
+    const stopNodes = [];
+    pts.forEach((pt, idx) => {
+      const arrivalFrac = totalDist > 0 ? segDists[idx] / totalDist : idx / Math.max(1, pts.length - 1);
+      const placeBelow = pt.y < 380 || (idx % 2 === 1 && pt.y < 740);
+
+      const g = svgEl("g");
+
+      const ripple1 = svgEl("circle", {
+        cx: pt.x, cy: pt.y, r: 10,
+        fill: "none", stroke: "#FCE08B", "stroke-width": "2.6", opacity: 0
+      });
+      const ripple2 = svgEl("circle", {
+        cx: pt.x, cy: pt.y, r: 10,
+        fill: "none", stroke: "#E2AA3B", "stroke-width": "1.8", opacity: 0
+      });
+
+      const stemLen = 28;
+      const stem = svgEl("line", {
+        x1: pt.x,
+        y1: placeBelow ? pt.y + 13 : pt.y - 13,
+        x2: pt.x,
+        y2: placeBelow ? pt.y + 13 + stemLen : pt.y - 13 - stemLen,
+        stroke: "rgba(245, 199, 107, 0.65)",
+        "stroke-width": "1.6",
+        opacity: 0
+      });
+
+      const pinOuter = svgEl("circle", {
+        cx: pt.x, cy: pt.y, r: 13,
+        fill: "rgba(217, 155, 38, 0.30)", stroke: "#F6CB70", "stroke-width": "2.6", opacity: 0
+      });
+      const pinCore = svgEl("circle", {
+        cx: pt.x, cy: pt.y, r: 6.5,
+        fill: "#FFF8DC", opacity: 0
+      });
+
+      g.appendChild(ripple1);
+      g.appendChild(ripple2);
+      g.appendChild(stem);
+      g.appendChild(pinOuter);
+      g.appendChild(pinCore);
+      svg.appendChild(g);
+
+      // HTML stop card (auto-width, clean multi-line wrap, zero character clipping!)
+      const anchor = document.createElement("div");
+      anchor.className = "stop-label-anchor";
+
+      const card = document.createElement("div");
+      card.className = "stop-card";
+
+      const nameEl = document.createElement("div");
+      nameEl.className = "stop-name";
+      nameEl.textContent = pt.name;
+      card.appendChild(nameEl);
+
+      if (pt.year) {
+        const yearEl = document.createElement("div");
+        yearEl.className = "stop-year";
+        yearEl.textContent = pt.year;
+        card.appendChild(yearEl);
+      }
+
+      anchor.appendChild(card);
+      overlay.appendChild(anchor);
+
+      // Measure card width/height after appending so we clamp cleanly inside 1920x1080
+      const rect = card.getBoundingClientRect();
+      const cardW = rect.width || 180;
+      const cardH = rect.height || (pt.year ? 72 : 48);
+      const clampedLeft = Math.max(68, Math.min(1852 - cardW, pt.x - cardW / 2));
+      const baseTop = placeBelow
+        ? pt.y + 13 + stemLen
+        : pt.y - 13 - stemLen - cardH;
+
+      anchor.style.left = `${clampedLeft.toFixed(1)}px`;
+      anchor.style.top = `${Math.max(70, Math.min(1000 - cardH, baseTop)).toFixed(1)}px`;
+
+      stopNodes.push({
+        arrivalFrac,
+        placeBelow,
+        ripple1,
+        ripple2,
+        stem,
+        pinOuter,
+        pinCore,
+        labelAnchor: anchor
+      });
+    });
+
+    // Leading bright spark + halo traveling along route
+    const leadHalo = svgEl("circle", {
+      cx: pts[0].x, cy: pts[0].y, r: 18,
+      fill: "rgba(252, 224, 139, 0.25)",
+      opacity: 0
+    });
+    const leadDot = svgEl("circle", {
+      cx: pts[0].x, cy: pts[0].y, r: 7.5,
+      fill: "#FFFCE8",
+      filter: "url(#routeGlow)",
+      opacity: 0
+    });
+    svg.appendChild(leadHalo);
+    svg.appendChild(leadDot);
+
+    state = {
+      routePath,
+      routeDashPath,
+      routeLen,
+      leadDot,
+      leadHalo,
+      stopNodes,
+      pts,
+      totalStops: stops.length
+    };
+
+    setTime(0, 5);
+  }
+
+  function setTime(t, duration) {
+    const time = Number(t) || 0;
+    const dur = Math.max(0.5, Number(duration) || 5.0);
+    const p = clamp01(time / dur);
+    const v6 = window.CinemaV6;
+
+    // Subtle CinemaV6 archival dust & museum light over cartography
+    const atmoCanvas = document.getElementById("v6AtmosphereCanvas");
+    if (atmoCanvas && v6 && typeof v6.renderAtmosphere === "function") {
+      v6.renderAtmosphere(atmoCanvas, time, "archival", { intensity: 0.65 });
+    }
+
+    // Act 1 (0-25%): Cartouche spring-physics entrance
+    const cartP = v6 ? v6.beat(time, 0, Math.min(0.68, dur * 0.20), "spring") : easeOutCubic(clamp01(time / Math.min(0.60, dur * 0.18)));
+    const cart = document.getElementById("cartouche");
+    cart.style.opacity = clamp01(cartP).toFixed(4);
+    cart.style.transform = `translate3d(${((1 - cartP) * -28).toFixed(2)}px, 0, 0)`;
+
+    // Route drawing progress across Act 2 (15% -> 75%) via CinemaV6.drawSvgPath
+    const routeStart = dur * 0.15;
+    const routeEnd = dur * 0.75;
+    const routeP = v6
+      ? v6.beat(time, routeStart, Math.max(routeStart + 0.25, routeEnd), "cubic")
+      : easeInOutCubic(clamp01((time - routeStart) / Math.max(0.25, routeEnd - routeStart)));
+
+    const firstPt = state.pts[0] || { x: 960, y: 540 };
+    const lastPt = state.pts[state.pts.length - 1] || firstPt;
+    let activePt = firstPt;
+    if (state.routePath) {
+      if (v6 && typeof v6.drawSvgPath === "function") {
+        const res = v6.drawSvgPath(state.routePath, routeP, {
+          length: state.routeLen,
+          tipEl: state.leadDot,
+          haloEl: state.leadHalo,
+          keepTipAtEnd: false
+        });
+        if (res.point) activePt = res.point;
+        if (state.leadHalo && routeP > 0.005 && routeP < 0.995) {
+          state.leadHalo.style.opacity = (0.65 + 0.35 * Math.sin(time * 7)).toFixed(3);
+        }
+      } else {
+        state.routePath.setAttribute("stroke-dashoffset", (state.routeLen * (1 - routeP)).toFixed(2));
+        if (state.routePath.getPointAtLength) {
+          activePt = state.routePath.getPointAtLength(state.routeLen * routeP);
+        }
+      }
+      if (state.routeDashPath) {
+        // Clip dashed sheen cleanly behind the active golden route head
+        state.routeDashPath.style.opacity = (0.65 * clamp01(routeP * 4)).toFixed(3);
+        state.routeDashPath.setAttribute("stroke-dashoffset", (-time * 26).toFixed(2));
+      }
+    }
+
+    // LEMMiNO & Johnny Harris 3-Act Deterministic 3D Virtual Camera + continuous gentle breathing
+    let camScale = 1.0;
+    let camFocusX = 960;
+    let camFocusY = 540;
+    let camTiltX = 0;
+
+    if (p < 0.15) {
+      const zIn = v6 ? v6.easeInOutCubic(p / 0.15) : easeInOutCubic(p / 0.15);
+      camScale = 1.02 + 0.53 * zIn;
+      camFocusX = 960 + (firstPt.x - 960) * zIn;
+      camFocusY = 540 + (firstPt.y - 540) * zIn;
+      camTiltX = 4.6 * zIn;
+    } else if (p <= 0.75) {
+      const trackPhase = (p - 0.15) / 0.60;
+      camScale = 1.55 + Math.sin(trackPhase * Math.PI) * 0.05;
+      camFocusX = activePt.x;
+      camFocusY = activePt.y;
+      camTiltX = 4.6 + Math.sin(trackPhase * Math.PI) * 1.5;
+    } else {
+      const zOut = v6 ? v6.easeInOutCubic((p - 0.75) / 0.25) : easeInOutCubic((p - 0.75) / 0.25);
+      camScale = 1.55 - 0.49 * zOut;
+      camFocusX = lastPt.x + (960 - lastPt.x) * zOut;
+      camFocusY = lastPt.y + (540 - lastPt.y) * zOut;
+      camTiltX = 4.6 * (1 - zOut) + 1.2 * zOut;
+    }
+
+    const panX = Math.max(-520, Math.min(520, (960 - camFocusX) * camScale * 0.68)) + Math.sin(time * 0.45) * 4;
+    const panY = Math.max(-300, Math.min(300, (540 - camFocusY) * camScale * 0.68)) + Math.cos(time * 0.36) * 3;
+    const camRotY = Math.sin(p * Math.PI) * 1.6 + Math.sin(time * 0.4) * 0.25;
+    document.getElementById("mapCamera").style.transform =
+      `perspective(1400px) translate3d(${panX.toFixed(2)}px, ${panY.toFixed(2)}px, 0) rotateX(${camTiltX.toFixed(3)}deg) rotateY(${camRotY.toFixed(3)}deg) scale(${camScale.toFixed(5)})`;
+
+    let reachedCount = 0;
+    let latestStopIdx = 0;
+    state.stopNodes.forEach((sn, idx) => {
+      const triggerP = routeP - sn.arrivalFrac;
+      if (triggerP >= -0.02) {
+        reachedCount++;
+        latestStopIdx = idx;
+      }
+
+      const rawAppear = clamp01((triggerP + 0.02) / 0.12);
+      const appear = v6 ? v6.easeOutExpo(rawAppear) : easeOutCubic(rawAppear);
+      const pop = v6 ? v6.springOut(rawAppear) : appear;
+      sn.pinOuter.setAttribute("opacity", clamp01(appear).toFixed(4));
+      sn.pinOuter.setAttribute("r", (6 + 7.5 * pop).toFixed(2));
+      sn.pinCore.setAttribute("opacity", clamp01(appear).toFixed(4));
+      sn.stem.setAttribute("opacity", clamp01(appear).toFixed(4));
+
+      const cardDy = (1 - pop) * (sn.placeBelow ? 16 : -16);
+      sn.labelAnchor.style.opacity = clamp01(appear).toFixed(4);
+      sn.labelAnchor.style.transform = `translate3d(0, ${cardDy.toFixed(2)}px, 0) scale(${(0.92 + 0.08 * pop).toFixed(4)})`;
+
+      // Expanding concentric luminous pulse ripples upon arrival
+      const r1P = clamp01((triggerP + 0.01) / 0.26);
+      const r2P = clamp01((triggerP - 0.06) / 0.30);
+      if (r1P > 0 && r1P < 1) {
+        sn.ripple1.setAttribute("r", (12 + 58 * (v6 ? v6.easeOutExpo(r1P) : easeOutCubic(r1P))).toFixed(2));
+        sn.ripple1.setAttribute("opacity", ((1 - r1P) * 0.90).toFixed(4));
+      } else {
+        sn.ripple1.setAttribute("opacity", "0");
+      }
+      if (r2P > 0 && r2P < 1) {
+        sn.ripple2.setAttribute("r", (12 + 86 * (v6 ? v6.easeOutExpo(r2P) : easeOutCubic(r2P))).toFixed(2));
+        sn.ripple2.setAttribute("opacity", ((1 - r2P) * 0.72).toFixed(4));
+      } else {
+        sn.ripple2.setAttribute("opacity", "0");
+      }
+    });
+
+    const counter = document.getElementById("stopCounter");
+    const pctText = v6 ? v6.countUp(time, routeStart, routeEnd, 0, 100, (val) => `%${Math.round(val)}`) : `%${Math.round(routeP * 100)}`;
+    counter.textContent = `DURAKLAR: ${reachedCount} / ${state.totalStops} · ${pctText}`;
+
+    // Update bottom-center active stop mini info card
+    const activeCard = document.getElementById("activeStopCard");
+    const activePtInfo = state.pts[latestStopIdx];
+    if (activeCard && activePtInfo) {
+      const cardFade = v6 ? v6.beat(time, 0.18, Math.min(0.68, dur * 0.18), "spring") : easeOutCubic(clamp01((time - 0.18) / Math.min(0.45, dur * 0.14)));
+      activeCard.style.opacity = clamp01(cardFade).toFixed(4);
+      document.getElementById("activeStopName").textContent = activePtInfo.name;
+      const yrEl = document.getElementById("activeStopYear");
+      if (activePtInfo.year) {
+        yrEl.classList.remove("is-empty");
+        yrEl.textContent = activePtInfo.year;
+      } else {
+        yrEl.classList.add("is-empty");
+        yrEl.textContent = "";
+      }
+    }
+  }
+
+  window.initMotion = initMotion;
+  window.setTime = setTime;
+
+  initMotion(window.__MOTION_DATA__ !== undefined ? window.__MOTION_DATA__ : null);
+})();
+</script>
+</body>
+</html>

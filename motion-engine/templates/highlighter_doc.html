@@ -1,0 +1,1314 @@
+<!DOCTYPE html>
+<html lang="tr" data-cinema-v6="1">
+<head>
+<meta charset="UTF-8" />
+<title>Highlighter Document v6 — BelgeselStudyosu v2</title>
+<link rel="stylesheet" href="../cinema_v5/cinema_v5_kit.css" />
+<script src="../cinema_v5/cinema_v5_runtime.js"></script>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    background: var(--theme-bg, #060910);
+    color: var(--theme-ink, #F4EEE1);
+    font-family: Georgia, "Times New Roman", "Palatino Linotype", serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .stage {
+    position: relative;
+    width: 1920px;
+    height: 1080px;
+    padding: 48px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    background:
+      radial-gradient(ellipse 72% 64% at 50% 46%, color-mix(in srgb, var(--theme-accent, #D9A043) 14%, transparent) 0%, color-mix(in srgb, var(--theme-surface, #121824) 64%, transparent) 52%, var(--theme-bg, #05080E) 100%),
+      linear-gradient(150deg, var(--theme-surface, #0D131F) 0%, var(--theme-bg, #060910) 100%);
+  }
+
+  .stage.theme-archive_light {
+    background:
+      radial-gradient(ellipse 78% 70% at 50% 48%, rgba(216, 174, 96, 0.22) 0%, rgba(28, 22, 16, 0.88) 62%, #0B0806 100%),
+      linear-gradient(150deg, #1B140E 0%, #0B0806 100%);
+  }
+
+  /* v4.9.0 Deterministic 5-Palette Editorial Variety (seeded by sceneIndex / title hash) */
+  .stage.hl-var-1.theme-archive_light {
+    background:
+      radial-gradient(ellipse 74% 66% at 34% 44%, rgba(196, 152, 86, 0.24) 0%, rgba(24, 20, 15, 0.90) 64%, #090705 100%),
+      linear-gradient(132deg, #1E1710 0%, #090705 100%);
+  }
+  .stage.hl-var-1.theme-archive_light .doc-card {
+    background:
+      radial-gradient(ellipse 88% 82% at 72% 20%, rgba(255, 250, 238, 0.80) 0%, transparent 62%),
+      linear-gradient(142deg, #F3E8D2 0%, #E7D8BA 50%, #DAC5A0 100%);
+    border-color: rgba(154, 102, 36, 0.46);
+  }
+  .stage.hl-var-1 .source-diamond { background: #B8721E; }
+  .stage.hl-var-1.theme-archive_light .source-label { color: #7C4B10; }
+  .stage.hl-var-1 .doc-paper-fibers { transform: skewY(-0.6deg); }
+
+  .stage.hl-var-2.theme-archive_light {
+    background:
+      radial-gradient(ellipse 76% 68% at 64% 42%, rgba(120, 148, 172, 0.22) 0%, rgba(14, 19, 27, 0.92) 62%, #06090F 100%),
+      linear-gradient(164deg, #111824 0%, #06090F 100%);
+  }
+  .stage.hl-var-2.theme-archive_light .doc-card {
+    background:
+      radial-gradient(ellipse 90% 80% at 26% 24%, rgba(248, 250, 252, 0.82) 0%, transparent 60%),
+      linear-gradient(154deg, #ECEBE4 0%, #E0DFD4 52%, #D2D0C2 100%);
+    border-color: rgba(71, 93, 118, 0.44);
+    color: #161C24;
+  }
+  .stage.hl-var-2 .source-diamond { background: #3B6B8C; }
+  .stage.hl-var-2.theme-archive_light .source-label { color: #2D536E; }
+  .stage.hl-var-2.theme-archive_light .header-rule {
+    background: linear-gradient(90deg, rgba(59, 107, 140, 0.85) 0%, rgba(59, 107, 140, 0.25) 48%, transparent 100%);
+  }
+
+  .stage.hl-var-3.theme-archive_light {
+    background:
+      radial-gradient(ellipse 78% 72% at 44% 58%, rgba(186, 112, 74, 0.22) 0%, rgba(26, 15, 12, 0.90) 64%, #0B0605 100%),
+      linear-gradient(145deg, #21120E 0%, #0B0605 100%);
+  }
+  .stage.hl-var-3.theme-archive_light .doc-card {
+    background:
+      radial-gradient(ellipse 92% 84% at 78% 22%, rgba(255, 248, 240, 0.78) 0%, transparent 62%),
+      linear-gradient(160deg, #F6EBDC 0%, #EADAC5 50%, #DDC6AA 100%);
+    border-color: rgba(154, 82, 52, 0.44);
+  }
+  .stage.hl-var-3 .source-diamond { background: #A84A28; }
+  .stage.hl-var-3.theme-archive_light .source-label { color: #8A3A1E; }
+  .stage.hl-var-3.theme-archive_light .header-rule {
+    background: linear-gradient(90deg, rgba(168, 74, 40, 0.85) 0%, rgba(168, 74, 40, 0.28) 48%, transparent 100%);
+  }
+
+  .stage.hl-var-4.theme-archive_light {
+    background:
+      radial-gradient(ellipse 76% 68% at 56% 36%, rgba(128, 156, 126, 0.20) 0%, rgba(15, 22, 18, 0.91) 64%, #060A08 100%),
+      linear-gradient(138deg, #131D16 0%, #060A08 100%);
+  }
+  .stage.hl-var-4.theme-archive_light .doc-card {
+    background:
+      radial-gradient(ellipse 90% 80% at 22% 76%, rgba(250, 248, 238, 0.80) 0%, transparent 62%),
+      linear-gradient(150deg, #F1EFE2 0%, #E5E1CE 50%, #D7D1B8 100%);
+    border-color: rgba(82, 108, 78, 0.42);
+    color: #182019;
+  }
+  .stage.hl-var-4 .source-diamond { background: #4E7A52; }
+  .stage.hl-var-4.theme-archive_light .source-label { color: #395E3D; }
+  .stage.hl-var-4.theme-archive_light .header-rule {
+    background: linear-gradient(90deg, rgba(78, 122, 82, 0.85) 0%, rgba(78, 122, 82, 0.28) 48%, transparent 100%);
+  }
+
+  .stage.hl-var-1.theme-parchment_dark .doc-card { border-color: rgba(196, 146, 68, 0.30); }
+  .stage.hl-var-2.theme-parchment_dark .doc-card {
+    background:
+      radial-gradient(ellipse 95% 85% at 72% 20%, rgba(92, 160, 208, 0.10) 0%, transparent 64%),
+      linear-gradient(162deg, rgba(16, 22, 30, 0.96) 0%, rgba(11, 15, 22, 0.98) 100%);
+    border-color: rgba(102, 172, 218, 0.28);
+  }
+  .stage.hl-var-3.theme-parchment_dark .doc-card {
+    background:
+      radial-gradient(ellipse 95% 85% at 28% 76%, rgba(212, 122, 80, 0.10) 0%, transparent 64%),
+      linear-gradient(156deg, rgba(28, 18, 15, 0.96) 0%, rgba(14, 10, 9, 0.98) 100%);
+    border-color: rgba(212, 122, 80, 0.28);
+  }
+  .stage.hl-var-4.theme-parchment_dark .doc-card {
+    background:
+      radial-gradient(ellipse 95% 85% at 64% 24%, rgba(112, 168, 126, 0.10) 0%, transparent 64%),
+      linear-gradient(148deg, rgba(16, 24, 19, 0.96) 0%, rgba(10, 15, 12, 0.98) 100%);
+    border-color: rgba(112, 168, 126, 0.28);
+  }
+
+  /* v3: Optional blurred atmospheric background photo */
+  .bg-photo-layer {
+    position: absolute;
+    inset: -36px;
+    width: calc(100% + 72px);
+    height: calc(100% + 72px);
+    object-fit: cover;
+    z-index: 1;
+    display: none;
+    filter: blur(11px) brightness(0.32) saturate(0.84);
+    will-change: transform;
+  }
+  .bg-photo-layer.is-ready {
+    display: block;
+  }
+
+  /* Subtle archival horizontal paper fiber lines inside card */
+  .doc-paper-fibers {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 1;
+    opacity: 0.24;
+    background-image: repeating-linear-gradient(
+      to bottom,
+      transparent 0px,
+      transparent 34px,
+      rgba(217, 155, 38, 0.07) 34px,
+      rgba(217, 155, 38, 0.07) 35px
+    );
+  }
+  .theme-archive_light .doc-paper-fibers {
+    opacity: 0.35;
+    background-image: repeating-linear-gradient(
+      to bottom,
+      transparent 0px,
+      transparent 34px,
+      rgba(138, 97, 37, 0.09) 34px,
+      rgba(138, 97, 37, 0.09) 35px
+    );
+  }
+
+  /* Soft atmospheric light pool */
+  .ambient-glow {
+    position: absolute;
+    width: 1280px;
+    height: 820px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(232, 175, 58, 0.12) 0%, rgba(217, 155, 38, 0.03) 45%, transparent 72%);
+    pointer-events: none;
+    z-index: 2;
+    will-change: transform, opacity;
+  }
+
+  /* Deterministic floating gold dust canvas */
+  #dustCanvas {
+    position: absolute;
+    inset: 0;
+    width: 1920px;
+    height: 1080px;
+    pointer-events: none;
+    z-index: 6;
+  }
+
+  /* Deterministic organic film & archival paper grain canvas (100% seeded PRNG) */
+  #grainCanvas {
+    position: absolute;
+    inset: 0;
+    width: 1920px;
+    height: 1080px;
+    opacity: 0.075;
+    pointer-events: none;
+    mix-blend-mode: soft-light;
+    z-index: 16;
+  }
+  .theme-archive_light #grainCanvas {
+    opacity: 0.09;
+    mix-blend-mode: multiply;
+  }
+
+  /* Organic parchment fiber texture canvas inside document card */
+  #paperTextureCanvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 1;
+    opacity: 0.26;
+    mix-blend-mode: multiply;
+  }
+  .theme-parchment_dark #paperTextureCanvas {
+    opacity: 0.14;
+    mix-blend-mode: screen;
+  }
+
+  /* Soft cinematic vignette */
+  .vignette {
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(ellipse 78% 72% at 50% 50%, transparent 46%, rgba(2, 4, 9, 0.82) 100%);
+    pointer-events: none;
+    z-index: 20;
+  }
+
+  /* Camera depth wrapper */
+  .doc-camera {
+    position: relative;
+    z-index: 10;
+    perspective: 1600px;
+    will-change: transform, opacity;
+  }
+
+  .doc-card {
+    position: relative;
+    width: 1460px;
+    min-height: 600px;
+    max-height: 820px;
+    padding: 80px 104px 86px 104px;
+    border-radius: 8px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    overflow: hidden;
+  }
+
+  /* Theme: parchment_dark */
+  .theme-parchment_dark .doc-card {
+    background:
+      radial-gradient(ellipse 95% 85% at 24% 16%, rgba(226, 170, 56, 0.08) 0%, transparent 64%),
+      linear-gradient(162deg, rgba(26, 22, 18, 0.96) 0%, rgba(18, 16, 13, 0.97) 56%, rgba(13, 12, 10, 0.98) 100%);
+    border: 1px solid rgba(217, 155, 38, 0.24);
+    box-shadow:
+      0 48px 120px rgba(0, 0, 0, 0.82),
+      0 0 0 1px rgba(255, 236, 196, 0.04) inset,
+      0 0 100px rgba(217, 155, 38, 0.05) inset;
+    color: #F3EBDC;
+  }
+
+  /* Theme: archive_light — Warm Organic Textured Parchment (Vox Archival Document Style) */
+  .theme-archive_light .doc-card {
+    background:
+      radial-gradient(ellipse 92% 84% at 28% 18%, rgba(255, 252, 244, 0.78) 0%, transparent 62%),
+      radial-gradient(ellipse 75% 70% at 82% 86%, rgba(196, 162, 108, 0.28) 0%, transparent 60%),
+      linear-gradient(156deg, #F5ECDA 0%, #ECE0C6 48%, #E1CFAF 100%);
+    border: 1px solid rgba(136, 98, 40, 0.42);
+    box-shadow:
+      0 48px 120px rgba(0, 0, 0, 0.72),
+      0 0 0 1px rgba(255, 252, 242, 0.62) inset,
+      0 0 120px rgba(138, 97, 37, 0.18) inset;
+    color: #1F170E;
+  }
+
+  /* Subtle hairline inner frame */
+  .doc-inner-border {
+    position: absolute;
+    inset: 18px;
+    border: 1px solid rgba(217, 155, 38, 0.12);
+    border-radius: 4px;
+    pointer-events: none;
+  }
+  .theme-archive_light .doc-inner-border {
+    border-color: rgba(133, 96, 40, 0.2);
+  }
+
+  /* Clean Header: ONLY scene sourceLabel + thin gold rule (hidden if empty) */
+  .doc-header {
+    position: relative;
+    z-index: 2;
+    margin-bottom: 44px;
+  }
+  .doc-header.is-empty {
+    display: none;
+  }
+
+  .source-row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-bottom: 16px;
+  }
+
+  .source-diamond {
+    width: 9px;
+    height: 9px;
+    border-radius: 1.5px;
+    transform: rotate(45deg);
+    background: #E2AA3B;
+    box-shadow: 0 0 14px rgba(226, 170, 59, 0.65);
+    flex-shrink: 0;
+  }
+  .theme-archive_light .source-diamond {
+    background: #9B6412;
+    box-shadow: none;
+  }
+
+  .source-label {
+    font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Arial, sans-serif;
+    font-size: 21px;
+    font-weight: 600;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: #E7B247;
+  }
+  .theme-archive_light .source-label {
+    color: #875712;
+  }
+
+  .header-rule {
+    height: 1.5px;
+    width: 100%;
+    background: linear-gradient(90deg, rgba(226, 170, 59, 0.9) 0%, rgba(226, 170, 59, 0.34) 48%, transparent 100%);
+    transform-origin: left center;
+  }
+  .theme-archive_light .header-rule {
+    background: linear-gradient(90deg, rgba(148, 95, 18, 0.85) 0%, rgba(148, 95, 18, 0.28) 48%, transparent 100%);
+  }
+
+  /* Excerpt Body */
+  .doc-body {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+  }
+
+  .quote-mark {
+    position: absolute;
+    top: -48px;
+    left: -34px;
+    font-size: 176px;
+    line-height: 1;
+    color: rgba(217, 155, 38, 0.085);
+    pointer-events: none;
+    user-select: none;
+  }
+  .theme-archive_light .quote-mark {
+    color: rgba(139, 91, 19, 0.095);
+  }
+
+  .excerpt-text {
+    position: relative;
+    font-size: 46px;
+    line-height: 1.58;
+    letter-spacing: 0.005em;
+    font-weight: 400;
+    word-spacing: 0.03em;
+  }
+
+  /* Kinetic word-by-word unit */
+  .kw {
+    display: inline-block;
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
+    will-change: transform, opacity, filter;
+  }
+
+  /* Continuous single-stroke hand-brushed felt-tip highlighter ribbon (scaleX + glowing leading tip) */
+  .hl-phrase {
+    --hl-p: 0;
+    --hl-tip-op: 0;
+    position: relative;
+    display: inline;
+    padding: 2px 10px 4px 10px;
+    margin: 0 -6px;
+    border-radius: 9px 4px 10px 5px;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+    background-repeat: no-repeat;
+    background-position: left 72%;
+    background-size: calc(var(--hl-p) * 100%) 78%;
+  }
+
+  .theme-parchment_dark .hl-phrase {
+    background-image:
+      linear-gradient(
+        103deg,
+        rgba(255, 224, 108, 0.22) 0%,
+        rgba(244, 190, 52, 0.26) 54%,
+        rgba(217, 155, 38, 0.28) 100%
+      ),
+      linear-gradient(
+        180deg,
+        rgba(248, 200, 72, 0.40) 0%,
+        rgba(236, 176, 44, 0.62) 56%,
+        rgba(216, 152, 30, 0.50) 100%
+      );
+  }
+
+  .theme-parchment_dark .hl-phrase.hl-lit .kw-in-hl {
+    color: #FFFDF2;
+    text-shadow: 0 0 18px rgba(255, 222, 128, 0.42), 0 1px 12px rgba(0, 0, 0, 0.68);
+  }
+
+  .theme-archive_light .hl-phrase {
+    background-image:
+      linear-gradient(
+        103deg,
+        rgba(255, 226, 98, 0.28) 0%,
+        rgba(250, 204, 54, 0.26) 52%,
+        rgba(232, 168, 22, 0.30) 100%
+      ),
+      linear-gradient(
+        180deg,
+        rgba(253, 219, 86, 0.54) 0%,
+        rgba(250, 204, 52, 0.84) 56%,
+        rgba(238, 180, 32, 0.72) 90%,
+        rgba(218, 152, 18, 0.46) 100%
+      );
+  }
+
+  .theme-archive_light .hl-phrase.hl-lit .kw-in-hl {
+    color: #110A04;
+    text-shadow: 0 1px 10px rgba(255, 232, 148, 0.46);
+  }
+
+  /* Moving amber felt-tip glowing pen nib spark inside active highlight phrase */
+  .hl-tip-glow {
+    position: absolute;
+    top: 52%;
+    left: calc(var(--hl-p) * 100%);
+    width: 24px;
+    height: 44px;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    pointer-events: none;
+    opacity: var(--hl-tip-op);
+    background: radial-gradient(circle, rgba(255, 246, 192, 0.95) 0%, rgba(248, 198, 66, 0.55) 45%, transparent 74%);
+    filter: blur(3px);
+    mix-blend-mode: screen;
+  }
+
+  /* Dynamic document spotlight beam over highlighted passage */
+  .doc-spotlight {
+    position: absolute;
+    inset: -12%;
+    z-index: 3;
+    pointer-events: none;
+    opacity: 0;
+    background: radial-gradient(
+      ellipse 52% 36% at var(--spot-x, 50%) var(--spot-y, 56%),
+      rgba(255, 234, 174, 0.22) 0%,
+      rgba(244, 198, 96, 0.08) 44%,
+      rgba(8, 6, 4, 0.24) 76%,
+      rgba(6, 5, 4, 0.46) 100%
+    );
+  }
+  .theme-archive_light .doc-spotlight {
+    background: radial-gradient(
+      ellipse 54% 38% at var(--spot-x, 50%) var(--spot-y, 56%),
+      rgba(255, 248, 224, 0.30) 0%,
+      rgba(255, 240, 196, 0.08) 44%,
+      rgba(68, 48, 22, 0.14) 78%,
+      rgba(48, 32, 14, 0.26) 100%
+    );
+  }
+
+  .kw-space {
+    display: inline;
+  }
+
+  .kw-punct {
+    display: inline;
+    opacity: 0;
+    will-change: opacity;
+  }
+</style>
+</head>
+<body>
+  <div id="stage" class="stage theme-parchment_dark">
+    <img id="bgPhoto" class="bg-photo-layer" alt="" />
+    <div id="ambientGlow" class="ambient-glow"></div>
+    <canvas id="dustCanvas" width="1920" height="1080"></canvas>
+
+    <canvas id="grainCanvas" width="1920" height="1080"></canvas>
+
+    <div id="docCamera" class="doc-camera cv6-3d-stage">
+      <article class="doc-card cv6-specular">
+        <canvas id="paperTextureCanvas" width="1460" height="820"></canvas>
+        <div class="doc-paper-fibers"></div>
+        <div class="doc-inner-border"></div>
+        <div id="docSpotlight" class="doc-spotlight"></div>
+
+        <header id="docHeader" class="doc-header">
+          <div class="source-row">
+            <span class="source-diamond"></span>
+            <span id="sourceLabel" class="source-label"></span>
+          </div>
+          <div id="headerRule" class="header-rule"></div>
+        </header>
+
+        <div id="docBody" class="doc-body">
+          <div class="quote-mark">“</div>
+          <p id="excerptText" class="excerpt-text"></p>
+        </div>
+      </article>
+    </div>
+
+    <div class="cv6-gate-breathe"></div>
+    <div class="vignette"></div>
+  </div>
+
+<script>
+(function () {
+  const DEFAULT_DATA = {
+    sourceLabel: "Göbeklitepe · M.Ö. 9600",
+    excerpt: "İnsanlık önce yerleşik hayata geçip sonra tapınaklar kurmadı; tam tersine, kutsal bir merkez etrafında toplanma arzusu medeniyetin ilk kıvılcımını yaktı.",
+    highlights: ["kutsal bir merkez etrafında toplanma arzusu", "medeniyetin ilk kıvılcımını yaktı"],
+    paperStyle: "archive_light"
+  };
+
+  let wordItems = [];
+  let hlGroups = [];
+  let isLightTheme = true;
+  let texturesBuilt = false;
+
+  function buildDeterministicParchmentTextures() {
+    if (texturesBuilt) return;
+    let s = 482917;
+    const rng = () => {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+
+    // 1) Full-stage 35mm film grain canvas
+    const gCanvas = document.getElementById("grainCanvas");
+    if (gCanvas) {
+      const gCtx = gCanvas.getContext("2d");
+      if (gCtx) {
+        const tile = document.createElement("canvas");
+        tile.width = 256;
+        tile.height = 256;
+        const tCtx = tile.getContext("2d");
+        const img = tCtx.createImageData(256, 256);
+        const buf = img.data;
+        for (let i = 0; i < buf.length; i += 4) {
+          const v = Math.round(74 + ((rng() + rng()) * 0.5) * 162);
+          buf[i] = v;
+          buf[i + 1] = Math.round(v * 0.98);
+          buf[i + 2] = Math.round(v * 0.94);
+          buf[i + 3] = 255;
+        }
+        tCtx.putImageData(img, 0, 0);
+        const pat = gCtx.createPattern(tile, "repeat");
+        if (pat) {
+          gCtx.fillStyle = pat;
+          gCtx.fillRect(0, 0, 1920, 1080);
+        }
+      }
+    }
+
+    // 2) Organic cotton-rag parchment fiber & subtle aged fleck texture inside .doc-card
+    const pCanvas = document.getElementById("paperTextureCanvas");
+    if (pCanvas) {
+      const pCtx = pCanvas.getContext("2d");
+      if (pCtx) {
+        pCtx.clearRect(0, 0, pCanvas.width, pCanvas.height);
+        // Subtle organic aged paper wash patches
+        for (let i = 0; i < 16; i++) {
+          const cx = rng() * pCanvas.width;
+          const cy = rng() * pCanvas.height;
+          const rad = 110 + rng() * 240;
+          const grad = pCtx.createRadialGradient(cx, cy, 10, cx, cy, rad);
+          grad.addColorStop(0, `rgba(156, 120, 68, ${(0.04 + rng() * 0.05).toFixed(3)})`);
+          grad.addColorStop(1, "rgba(156, 120, 68, 0)");
+          pCtx.fillStyle = grad;
+          pCtx.beginPath();
+          pCtx.arc(cx, cy, rad, 0, Math.PI * 2);
+          pCtx.fill();
+        }
+        // Fine cotton-rag paper fibers
+        pCtx.lineWidth = 0.8;
+        for (let f = 0; f < 320; f++) {
+          const x = rng() * pCanvas.width;
+          const y = rng() * pCanvas.height;
+          const len = 8 + rng() * 28;
+          const ang = (rng() - 0.5) * Math.PI;
+          pCtx.strokeStyle = `rgba(122, 92, 52, ${(0.05 + rng() * 0.09).toFixed(3)})`;
+          pCtx.beginPath();
+          pCtx.moveTo(x, y);
+          pCtx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+          pCtx.stroke();
+        }
+        // Subtle parchment mineral flecks
+        for (let d = 0; d < 220; d++) {
+          const x = rng() * pCanvas.width;
+          const y = rng() * pCanvas.height;
+          const r = 0.6 + rng() * 1.4;
+          pCtx.fillStyle = `rgba(104, 76, 40, ${(0.06 + rng() * 0.11).toFixed(3)})`;
+          pCtx.beginPath();
+          pCtx.arc(x, y, r, 0, Math.PI * 2);
+          pCtx.fill();
+        }
+      }
+    }
+    texturesBuilt = true;
+  }
+
+  // Deterministic pseudo-random floating gold dust motes
+  const DUST_PARTICLES = [];
+  (function seedDust() {
+    let s = 918273;
+    const rand = () => {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+    for (let i = 0; i < 46; i++) {
+      DUST_PARTICLES.push({
+        x0: rand() * 1920,
+        y0: rand() * 1080,
+        r: 1.0 + rand() * 2.4,
+        vx: (rand() - 0.5) * 14,
+        vy: -(8 + rand() * 18),
+        phase: rand() * Math.PI * 2,
+        amp: 6 + rand() * 16,
+        alpha: 0.14 + rand() * 0.34
+      });
+    }
+  })();
+
+  function clamp01(x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
+  function easeOutCubic(x) { const t = clamp01(x); return 1 - Math.pow(1 - t, 3); }
+  function easeInOutCubic(x) {
+    const t = clamp01(x);
+    return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+  }
+
+  function escapeHtml(s) {
+    return String(s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  // -------------------------------------------------------------------------
+  // v3.8-C: Deterministic 0-AI Semantic Highlight Auditor & Rescuer
+  // -------------------------------------------------------------------------
+  const HL_ABBREV_RE = /(?:M\.?\s*[ÖO]|M\.?\s*S|Dr|Prof|Hz|yy|vb|vd|vs|bkz|sf|st|No)\.$/i;
+  const HL_PURE_STOPWORDS = new Set([
+    "ve", "veya", "ile", "bir", "bu", "şu", "o", "da", "de", "ki", "mi", "mı", "mu", "mü",
+    "için", "gibi", "ama", "fakat", "ancak", "lakin", "oysa", "halbuki", "çünkü", "eğer",
+    "ise", "ya", "hem", "ne", "kadar", "göre", "karşı", "üzere", "olan", "olarak",
+    "daha", "çok", "en", "bile", "hatta", "diye", "buna", "şuna", "ona", "bunun", "şunun"
+  ]);
+  const HL_DANGLING_START = new Set([
+    "ve", "veya", "ama", "fakat", "ancak", "lakin", "oysa", "halbuki", "çünkü", "eğer",
+    "ile", "için", "gibi", "ki", "da", "de", "bu", "şu", "o", "bir", "olan", "olarak",
+    "ise", "ya", "hem", "hatta", "bile", "buna", "şuna", "ona", "diye", "mi", "mı", "mu", "mü"
+  ]);
+  const HL_DANGLING_END = new Set([
+    "ve", "veya", "ama", "fakat", "ancak", "lakin", "oysa", "halbuki", "çünkü", "eğer",
+    "ile", "için", "gibi", "ki", "da", "de", "bu", "şu", "o", "bir", "her", "tüm", "bütün",
+    "en", "çok", "daha", "olan", "olarak", "ise", "ya", "hem", "kadar", "göre", "karşı",
+    "üzere", "tam", "hemen", "asıl", "işte", "diye"
+  ]);
+  const HL_LIGHT_AUX = new Set([
+    "oldu", "olur", "olmuş", "olmuştur", "olacak", "oluyor", "olmaz", "olmadı",
+    "etti", "eder", "etmiş", "etmiştir", "edecek", "ediyor", "etmez", "etmedi",
+    "edildi", "edilir", "edilmiş", "edilmiştir", "ediliyor",
+    "erdi", "erer", "ermiş", "verdi", "kaldı", "kıldı", "yaptı"
+  ]);
+  const HL_FILLER_WORD_RE = /^(?:dikkat(?:iniz|in|imiz|ler|i|e|le)?|çek(?:er|iyor|ti|mekte|mektedir|ecek|ici)?|detay(?:ı|ı?n|lar|ları|dır)?|nokta(?:da|sı|ya|dan|yı|lar|dır)?|şaşırt(?:ıcı|an|ıyor|tı|ır)?|ürpert(?:ici|en|iyor)?|ilginç(?:tir|liği)?|gizli(?:dir|yor)?|gizlen(?:iyor|miş|en)?|burada|orada|şurada|şöyle|böyle|öyle|ancak|fakat|ama|lakin|oysa|halbuki|işte|hemen|asıl|tam|bakalım|görelim|unutma(?:mak|yın|yalım)?|hatırla(?:yalım|yın)?|düşün(?:ün|elim)?|baktığımızda|bakıldığında|incelendiğinde|görüldüğü|anlaşılacağı|önemli(?:dir|si)?|mühim|gerçek(?:ten|tir)?|soru(?:su|dur)?|mesele(?:si)?|şey(?:in|i|ler|leri)?|her|tuhaf(?:tır|lık)?|garip(?:tir)?|hayret|merak(?:la)?|buna|şuna|aslında|göre)$/iu;
+  const HL_FILLER_PHRASES = [
+    /dikkatiniz[iı]?\s+çek/iu,
+    /dikkat\s+çek/iu,
+    /hemen\s+dikkat/iu,
+    /(?:ürpertici|şaşırtıcı|ilginç|tuhaf|garip|önemli|kritik)\s+(?:bir\s+)?(?:detay|nokta|gerçek|soru|mesele|olan)/iu,
+    /\bbir\s+detay\b/iu,
+    /\bişte\s+tam\b/iu,
+    /\btam\s+bu\s+nokta/iu,
+    /\btam\s+burada\b/iu,
+    /\bburada\s+gizli/iu,
+    /\basıl\s+(?:soru|gerçek|mesele|nokta|şaşırtıcı|ilginç|detay)/iu,
+    /\bgerçek\s+şu\b/iu,
+    /\bsoru\s+şu\b/iu,
+    /\bilginç\s+olan\b/iu,
+    /\bher\s+şey\s+değiş/iu,
+    /\bher\s+şey\b/iu,
+    /\bbuna\s+göre\b/iu,
+    /\b(?:fakat|ancak|ama)\s+burada\b/iu,
+    /\bunutmamak\s+gerek/iu
+  ];
+  const HL_UNIT_OR_ERA_RE = /^(?:m\.?ö\.?|m\.?s\.?|yüzyıl(?:da|ın|a)?|yıl(?:da|dır|lık|ı|ın)?|bin(?:lerce)?|milyon(?:larca)?|milyar|kilometre(?:lik)?|metre(?:lik)?|santimetre|ton(?:luk)?|kilo(?:gram)?|saniye(?:de|lik)?|dakika(?:da)?|saat(?:te)?|yüzde|derece|kat(?:ı|ına)?|km|kg|cm|mm)$/iu;
+  const HL_DECISIVE_NEG_RE = /^(?:hiçbir(?:inin|ini|i|ine|inde)?|yoktur|yoktu|yok|asla|sıfır|tamamen|bütünüyle|sadece|yalnızca|yasak(?:tı|landı|lanmış)?|imkansız(?:dı|dır)?|olanaksız|değildir|değildi|değil|kalmadı|kalmamış|bulunamadı|görülmemiş|bilinmiyor|bilinmeyen|çözülemedi|yapılamadı|ilk(?:i|tir)?)$/iu;
+  const HL_DRAMATIC_PRED_RE = /^(?:teslim|yıkıl(?:dı|mış|ışı)?|çök(?:tü|üş|müş)?|değiştir(?:di|miştir|en)?|keşf(?:etti|edildi|edilen|i)|icat|bulundu|kuruldu|feth(?:etti|edildi)|fetih|öldür(?:üldü|dü)|yasakla(?:ndı|dı)|sürgün|devrim(?:i|ini)?|bağımsız(?:lık)?|kurtuluş|zafer(?:i)?|yenilgi(?:si)?|kaybol(?:du|muş)|tükendi|ilerler|ulaşır|aşıyor|parçalan(?:dı|mış)|yandı|battı|doğdu|inşa|ekti|yak(?:tı|ıldı)|başlattı|sona)$/iu;
+  const HL_STRONG_IDIOMS = [
+    /\btek\s+bir\b/iu,
+    /\bilk\s+(?:kez|defa)\b/iu,
+    /\ben\s+(?:eski|büyük|küçük|yüksek|hızlı|uzun|derin|ağır|güçlü)\b/iu,
+    /\btam\s+tersi(?:ne)?\b/iu,
+    /\bhiç\s+(?:bir|kimse)\b/iu,
+    /\btek\s+başına\b/iu,
+    /\bson\s+verdi\b|\bsona\s+erdi\b/iu
+  ];
+  const HL_PRIVATIVE_RE = /^[a-zçğıöşü]{3,}m[ae]d[ae]n$/iu;
+  const HL_CONVERB_END_RE = /^[a-zçğıöşü]{3,}(?:[ıiuü]p|[ae]r[ae]k)$/iu;
+
+  function cleanEdgePunct(raw) {
+    let s = String(raw || "").replace(/\s+/g, " ").trim();
+    s = s.replace(/^[\s"“”'‘’«»(\[—–\-.,;:!?]+/, "");
+    s = s.replace(HL_ABBREV_RE.test(s) ? /[\s"“”'‘’«»)\],;:!?—–\-]+$/ : /[\s"“”'‘’«»)\],.;:!?—–\-]+$/, "");
+    return s.trim();
+  }
+
+  function normHlWord(raw) {
+    return String(raw || "")
+      .replace(/^["“”'‘’«»(\[—–\-.,;:!?]+|["“”'‘’«»)\],.;:!?—–\-]+$/g, "")
+      .toLocaleLowerCase("tr-TR");
+  }
+
+  function splitTrSentences(text) {
+    const src = String(text || "");
+    const out = [];
+    if (!src.trim()) return out;
+    let segStart = 0;
+    for (let i = 0; i < src.length; i++) {
+      const ch = src[i];
+      if (ch !== "." && ch !== "!" && ch !== "?") continue;
+      const next = src[i + 1];
+      if (next && !/[\s"”'’»)\]]/.test(next)) continue;
+      const sliceToHere = src.slice(segStart, i + 1).trim();
+      if (ch === "." && HL_ABBREV_RE.test(sliceToHere)) continue;
+      let endIdx = i + 1;
+      if (next && /["”'’»)\]]/.test(next)) endIdx = i + 2;
+      const rawChunk = src.slice(segStart, endIdx);
+      const trimmed = rawChunk.trim();
+      if (trimmed) {
+        const lead = rawChunk.indexOf(trimmed);
+        out.push({ text: trimmed, start: segStart + Math.max(0, lead), end: segStart + Math.max(0, lead) + trimmed.length });
+      }
+      segStart = endIdx;
+      while (segStart < src.length && /\s/.test(src[segStart])) segStart += 1;
+    }
+    if (segStart < src.length) {
+      const rawTail = src.slice(segStart);
+      const trimmed = rawTail.trim();
+      if (trimmed) {
+        const lead = rawTail.indexOf(trimmed);
+        out.push({ text: trimmed, start: segStart + Math.max(0, lead), end: segStart + Math.max(0, lead) + trimmed.length });
+      }
+    }
+    return out;
+  }
+
+  function countConcreteWords(text) {
+    const toks = String(text || "").split(/\s+/).map(normHlWord).filter(Boolean);
+    let c = 0;
+    for (const w of toks) {
+      if (w.length >= 2 && !HL_PURE_STOPWORDS.has(w) && !HL_FILLER_WORD_RE.test(w)) c += 1;
+    }
+    return c;
+  }
+
+  function isWeakFillerHighlight(candidate, fullExcerpt) {
+    const cleanCand = cleanEdgePunct(candidate);
+    if (!cleanCand || cleanCand.length < 3) return true;
+    const words = cleanCand.split(/\s+/).map(normHlWord).filter(Boolean);
+    if (words.length === 0) return true;
+    if (fullExcerpt) {
+      const pos = fullExcerpt.toLocaleLowerCase("tr-TR").indexOf(cleanCand.toLocaleLowerCase("tr-TR"));
+      const rem = pos >= 0 ? (fullExcerpt.slice(0, pos) + " " + fullExcerpt.slice(pos + cleanCand.length)) : fullExcerpt;
+      if (countConcreteWords(rem) < 2) return false;
+    }
+    const matchesFillerPhrase = HL_FILLER_PHRASES.some(re => re.test(cleanCand));
+    let nonStop = 0, fillerCnt = 0, concreteCnt = 0;
+    for (const w of words) {
+      if (HL_FILLER_WORD_RE.test(w)) { fillerCnt += 1; nonStop += 1; continue; }
+      if (HL_PURE_STOPWORDS.has(w)) continue;
+      nonStop += 1;
+      concreteCnt += 1;
+    }
+    if (nonStop === 0 || concreteCnt === 0) return true;
+    const fillerRatio = fillerCnt / Math.max(1, nonStop);
+    const hasStrong = /\d/.test(cleanCand)
+      || HL_STRONG_IDIOMS.some(re => re.test(cleanCand))
+      || words.some(w => HL_DECISIVE_NEG_RE.test(w) || HL_PRIVATIVE_RE.test(w) || HL_UNIT_OR_ERA_RE.test(w));
+    if (matchesFillerPhrase && concreteCnt <= 1) return true;
+    if (hasStrong && !matchesFillerPhrase && fillerRatio < 0.5) return false;
+    if (fillerRatio >= 0.5) return true;
+    if ((HL_DANGLING_START.has(words[0]) || HL_DANGLING_END.has(words[words.length - 1])) && fillerRatio >= 0.35) return true;
+    return false;
+  }
+
+  function pickBestSemanticHighlight(excerpt) {
+    const text = String(excerpt || "").replace(/\s+/g, " ").trim();
+    if (!text) return "";
+    const sentences = splitTrSentences(text);
+    let bestPhrase = "";
+    let bestScore = -Infinity;
+    for (let sIdx = 0; sIdx < sentences.length; sIdx++) {
+      const sent = sentences[sIdx];
+      const tokRe = /\S+/g;
+      const words = [];
+      let m;
+      while ((m = tokRe.exec(sent.text)) !== null) {
+        const lower = normHlWord(m[0]);
+        if (!lower) continue;
+        words.push({
+          raw: m[0],
+          clean: cleanEdgePunct(m[0]),
+          lower,
+          start: sent.start + m.index,
+          end: sent.start + m.index + m[0].length
+        });
+      }
+      if (words.length === 0) continue;
+      if (words.length === 1) {
+        const single = cleanEdgePunct(words[0].raw);
+        if (single.length >= 3 && !bestPhrase) bestPhrase = single;
+        continue;
+      }
+      let sFill = 0, sMean = 0;
+      for (const w of words) {
+        if (HL_FILLER_WORD_RE.test(w.lower)) { sFill += 1; sMean += 1; }
+        else if (!HL_PURE_STOPWORDS.has(w.lower)) { sMean += 1; }
+      }
+      const sFillDens = sMean > 0 ? sFill / sMean : 0;
+      const maxWin = Math.min(5, words.length);
+      for (let i = 0; i < words.length; i++) {
+        for (let len = 2; len <= maxWin && i + len <= words.length; len++) {
+          const slice = words.slice(i, i + len);
+          const phrase = cleanEdgePunct(text.slice(slice[0].start, slice[len - 1].end));
+          if (phrase.length < 4) continue;
+          let score = 0;
+          if (sentences.length >= 2) {
+            if (sIdx === sentences.length - 1) score += 28;
+            else if (sIdx > 0) score += 12;
+            else if (sFillDens >= 0.35) score -= 16;
+          }
+          const midPos = (i + len / 2) / words.length;
+          score += Math.round(midPos * 14);
+          if (i + len === words.length) score += 6;
+          if (/\d/.test(phrase)) score += 28;
+
+          let unitB = 0, negB = 0, predB = 0, privB = 0, concB = 0, propB = 0, fillP = 0;
+          for (let k = 0; k < slice.length; k++) {
+            const w = slice[k];
+            const lw = w.lower;
+            const isF = HL_FILLER_WORD_RE.test(lw);
+            const isS = HL_PURE_STOPWORDS.has(lw);
+            if (isF) fillP += 22;
+            if (HL_UNIT_OR_ERA_RE.test(lw) || w.raw.includes("%")) unitB += 10;
+            if (HL_DECISIVE_NEG_RE.test(lw)) negB += 16;
+            if (HL_DRAMATIC_PRED_RE.test(lw)) predB += 10;
+            if (HL_PRIVATIVE_RE.test(lw)) privB += 12;
+            if (!isF && !isS && lw.length >= 3) concB += 4;
+            if (i + k > 0 && /^[A-ZÇĞİÖŞÜ]/.test(w.clean) && !isF && !isS) propB += 4;
+          }
+          score += Math.min(20, unitB) + Math.min(36, negB) + Math.min(24, predB)
+            + Math.min(18, privB) + Math.min(12, concB) + Math.min(8, propB) - fillP;
+          if (HL_STRONG_IDIOMS.some(re => re.test(phrase))) score += 16;
+          if (HL_FILLER_PHRASES.some(re => re.test(phrase))) score -= 42;
+          if (i + len === words.length - 1 && HL_LIGHT_AUX.has(words[words.length - 1].lower)) score -= 34;
+          if (len === 3 || len === 4) score += 8;
+          else if (len === 5) score += 5;
+          else if (len === 2) score += 2;
+          if (phrase.length > 48) score -= 6;
+          if (phrase.length < 8) score -= 10;
+          if (HL_DANGLING_START.has(slice[0].lower)) score -= 18;
+          if (HL_DANGLING_END.has(slice[len - 1].lower)) score -= 22;
+          if (i + len < words.length && (HL_PRIVATIVE_RE.test(slice[len - 1].lower) || HL_CONVERB_END_RE.test(slice[len - 1].lower))) score -= 22;
+          if (/[,;:—–]/.test(phrase)) score -= 16;
+
+          if (score > bestScore) {
+            bestScore = score;
+            bestPhrase = phrase;
+          }
+        }
+      }
+    }
+    return bestPhrase;
+  }
+
+  function sanitizeHighlighterHighlights(excerpt, rawHighlights) {
+    const cleanExcerpt = String(excerpt || "").replace(/\s+/g, " ").trim();
+    if (!cleanExcerpt) return [];
+    const lowerExcerpt = cleanExcerpt.toLocaleLowerCase("tr-TR");
+    const inputs = Array.isArray(rawHighlights)
+      ? rawHighlights.map(h => String(h || "").trim()).filter(Boolean)
+      : (typeof rawHighlights === "string" && rawHighlights.trim() ? [rawHighlights.trim()] : []);
+    const kept = [];
+    const seen = new Set();
+    for (const rawCand of inputs) {
+      const cleaned = cleanEdgePunct(rawCand);
+      const variants = [rawCand, cleaned].filter(v => v.length >= 3);
+      for (const variant of variants) {
+        const pos = lowerExcerpt.indexOf(variant.toLocaleLowerCase("tr-TR"));
+        if (pos >= 0) {
+          const verbatim = cleanEdgePunct(cleanExcerpt.slice(pos, pos + variant.length));
+          const key = verbatim.toLocaleLowerCase("tr-TR");
+          if (verbatim.length >= 3 && !seen.has(key) && !isWeakFillerHighlight(verbatim, cleanExcerpt)) {
+            seen.add(key);
+            kept.push(verbatim);
+          }
+          break;
+        }
+      }
+      if (kept.length >= 3) break;
+    }
+    if (kept.length > 0) return kept;
+    const rescued = pickBestSemanticHighlight(cleanExcerpt);
+    return rescued ? [rescued] : [];
+  }
+
+  function findHighlightRanges(text, rawHighlights) {
+    const phrases = sanitizeHighlighterHighlights(text, rawHighlights);
+    const lowerText = text.toLocaleLowerCase("tr-TR");
+    const ranges = [];
+
+    for (const phrase of phrases) {
+      const lowerPhrase = phrase.toLocaleLowerCase("tr-TR");
+      const pos = lowerText.indexOf(lowerPhrase);
+      if (pos >= 0) {
+        const end = pos + phrase.length;
+        const overlaps = ranges.some(r => !(end <= r.start || pos >= r.end));
+        if (!overlaps) {
+          ranges.push({ start: pos, end });
+        }
+      }
+    }
+
+    ranges.sort((a, b) => a.start - b.start);
+    return ranges;
+  }
+
+  function buildKineticWordDom(excerptEl, text, rawHighlights) {
+    excerptEl.innerHTML = "";
+    wordItems = [];
+    hlGroups = [];
+
+    if (!text) return;
+
+    const ranges = findHighlightRanges(text, rawHighlights);
+    let wordCounter = 0;
+
+    function appendSegmentTokens(segmentText, containerEl, inHighlight, groupObj) {
+      const tokenRe = /(\S+|\s+)/g;
+      let match;
+      while ((match = tokenRe.exec(segmentText)) !== null) {
+        const token = match[0];
+        if (/^\s+$/.test(token)) {
+          if (inHighlight) {
+            // Plain space text node inside .hl-phrase guarantees a seamless unbroken marker ribbon
+            containerEl.appendChild(document.createTextNode(" "));
+          } else {
+            const sp = document.createElement("span");
+            sp.className = "kw-space";
+            sp.textContent = " ";
+            containerEl.appendChild(sp);
+          }
+          continue;
+        }
+        const span = document.createElement("span");
+        span.className = inHighlight ? "kw kw-in-hl" : "kw";
+        span.textContent = token;
+        containerEl.appendChild(span);
+
+        const item = {
+          el: span,
+          wordIndex: wordCounter,
+          charLen: Math.max(1, token.length)
+        };
+        wordItems.push(item);
+
+        if (groupObj) {
+          groupObj.words.push(item);
+          groupObj.maxWordIndex = Math.max(groupObj.maxWordIndex, wordCounter);
+        }
+        wordCounter += 1;
+      }
+    }
+
+    let cursor = 0;
+    for (let g = 0; g < ranges.length; g++) {
+      const r = ranges[g];
+      if (r.start > cursor) {
+        appendSegmentTokens(text.slice(cursor, r.start), excerptEl, false, null);
+      }
+      const hlSpan = document.createElement("span");
+      hlSpan.className = "hl-phrase";
+      hlSpan.setAttribute("data-hl-group", String(g));
+      const grp = { el: hlSpan, words: [], maxWordIndex: 0 };
+      appendSegmentTokens(text.slice(r.start, r.end), hlSpan, true, grp);
+      const tipGlow = document.createElement("span");
+      tipGlow.className = "hl-tip-glow";
+      tipGlow.setAttribute("aria-hidden", "true");
+      hlSpan.appendChild(tipGlow);
+      excerptEl.appendChild(hlSpan);
+      if (grp.words.length > 0) {
+        hlGroups.push(grp);
+      }
+      cursor = r.end;
+
+      // Glue immediately-following punctuation (e.g. "." or "," with no space) via Word Joiner so it NEVER orphans onto a new line
+      const punctMatch = text.slice(cursor).match(/^[.,!?;:"”'’»)\]]+/);
+      if (punctMatch) {
+        const pSpan = document.createElement("span");
+        pSpan.className = "kw-punct";
+        pSpan.textContent = "\u2060" + punctMatch[0];
+        excerptEl.appendChild(pSpan);
+        const anchorIdx = Math.max(0, wordCounter - 1);
+        wordItems.push({
+          el: pSpan,
+          wordIndex: anchorIdx,
+          isPunct: true,
+          charLen: punctMatch[0].length
+        });
+        cursor += punctMatch[0].length;
+      }
+    }
+
+    if (cursor < text.length) {
+      appendSegmentTokens(text.slice(cursor), excerptEl, false, null);
+    }
+  }
+
+  function renderDust(t) {
+    const canvas = document.getElementById("dustCanvas");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.clearRect(0, 0, 1920, 1080);
+
+    const rgb = isLightTheme ? "168, 122, 42" : "245, 198, 92";
+    for (let i = 0; i < DUST_PARTICLES.length; i++) {
+      const p = DUST_PARTICLES[i];
+      const x = ((p.x0 + p.vx * t + Math.sin(t * 0.65 + p.phase) * p.amp) % 1920 + 1920) % 1920;
+      const y = ((p.y0 + p.vy * t) % 1080 + 1080) % 1080;
+      const twinkle = 0.55 + 0.45 * Math.sin(t * 1.4 + p.phase);
+      const a = p.alpha * twinkle;
+
+      const grad = ctx.createRadialGradient(x, y, 0, x, y, p.r * 3.4);
+      grad.addColorStop(0, `rgba(${rgb}, ${a.toFixed(3)})`);
+      grad.addColorStop(1, `rgba(${rgb}, 0)`);
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(x, y, p.r * 3.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  const GENERIC_TITLE_RE = /^(?:sahne|scene|clip|klip|b[öo]l[üu]m\s*yok|b[öo]l[üu]m|k[ıi]s[ıi]m|kare|g[öo]rsel|slide|shot|part|untitled|ba[şs]l[ıi]ks[ıi]z|tarihsel\s+sahne|belgesel\s+sahnesi)\s*(?:#|no\.?)?\s*\d*$/i;
+  function sanitizeCleanTitle(raw) {
+    const clean = String(raw || "").replace(/\s+/g, " ").trim();
+    return !clean || GENERIC_TITLE_RE.test(clean) ? "" : clean;
+  }
+
+  function deterministicVariantIndex(seedStr, modulo) {
+    let h = 2166136261 >>> 0;
+    const s = String(seedStr || "");
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619) >>> 0;
+    }
+    return h % Math.max(1, modulo);
+  }
+
+  function initMotion(rawData) {
+    buildDeterministicParchmentTextures();
+    const isStandaloneDemo = rawData == null;
+    const data = isStandaloneDemo ? Object.assign({}, DEFAULT_DATA) : Object.assign({}, rawData);
+    const stage = document.getElementById("stage");
+    const style = data.paperStyle === "parchment_dark" ? "parchment_dark" : "archive_light";
+    isLightTheme = style === "archive_light";
+    const variantSeed = `${data.sceneIndex ?? data.orderNumber ?? ""}|${data.sourceLabel || ""}|${String(data.excerpt || data.quote || "").slice(0, 48)}`;
+    const variantIdx = deterministicVariantIndex(variantSeed, 5);
+    stage.className = "stage theme-" + style + " hl-var-" + variantIdx;
+    stage.dataset.variant = String(variantIdx);
+
+    // v3: Optional blurred atmospheric background photo
+    const bgPhoto = document.getElementById("bgPhoto");
+    const bgSrc = String(data.imageDataUri || data.backgroundImageDataUri || data.imagePath || data.backgroundImage || "").trim();
+    bgPhoto.classList.remove("is-ready");
+    bgPhoto.onload = () => {
+      if (bgPhoto.naturalWidth > 0) bgPhoto.classList.add("is-ready");
+    };
+    bgPhoto.onerror = () => {
+      bgPhoto.classList.remove("is-ready");
+      bgPhoto.removeAttribute("src");
+    };
+    if (bgSrc) {
+      bgPhoto.src = bgSrc;
+      if (bgPhoto.complete && bgPhoto.naturalWidth > 0) bgPhoto.classList.add("is-ready");
+    } else {
+      bgPhoto.removeAttribute("src");
+    }
+
+    const headerEl = document.getElementById("docHeader");
+    const srcEl = document.getElementById("sourceLabel");
+    const srcText = sanitizeCleanTitle(data.sourceLabel !== undefined ? data.sourceLabel : (isStandaloneDemo ? DEFAULT_DATA.sourceLabel : ""));
+    if (srcText) {
+      headerEl.classList.remove("is-empty");
+      srcEl.textContent = srcText;
+    } else {
+      headerEl.classList.add("is-empty");
+      srcEl.textContent = "";
+    }
+
+    const excerptStr = String(data.excerpt || data.quote || DEFAULT_DATA.excerpt).trim();
+    const excerptEl = document.getElementById("excerptText");
+
+    // Adaptive typography scale for comfortable documentary legibility
+    const len = excerptStr.length;
+    if (len > 280) {
+      excerptEl.style.fontSize = "33px";
+      excerptEl.style.lineHeight = "1.56";
+    } else if (len > 200) {
+      excerptEl.style.fontSize = "38px";
+      excerptEl.style.lineHeight = "1.56";
+    } else if (len > 125) {
+      excerptEl.style.fontSize = "44px";
+      excerptEl.style.lineHeight = "1.56";
+    } else {
+      excerptEl.style.fontSize = "46px";
+      excerptEl.style.lineHeight = "1.54";
+    }
+
+    // Collect highlight candidates from highlights[] or singular highlight / highlightText / highlightWords aliases
+    const rawHighlightInputs = [];
+    if (Array.isArray(data.highlights)) {
+      for (const h of data.highlights) {
+        const s = String(h || "").trim();
+        if (s) rawHighlightInputs.push(s);
+      }
+    }
+    for (const k of ["highlight", "highlightText", "highlightWords"]) {
+      const v = data[k];
+      if (typeof v === "string" && v.trim()) {
+        rawHighlightInputs.push(v.trim());
+      } else if (Array.isArray(v)) {
+        for (const h of v) {
+          const s = String(h || "").trim();
+          if (s) rawHighlightInputs.push(s);
+        }
+      }
+    }
+
+    buildKineticWordDom(excerptEl, excerptStr, rawHighlightInputs);
+    setTime(0, 5);
+  }
+
+  function setTime(t, duration) {
+    const time = Number(t) || 0;
+    const dur = Math.max(0.5, Number(duration) || 5.0);
+    const p = clamp01(time / dur);
+    const v6 = window.CinemaV6;
+
+    // 1. CinemaV6 Archival Atmosphere (museum spotlight + fine dust, purely deterministic)
+    const dustCanvas = document.getElementById("dustCanvas");
+    if (dustCanvas && v6 && typeof v6.renderAtmosphere === "function") {
+      v6.renderAtmosphere(dustCanvas, time, "archival", { intensity: isLightTheme ? 0.85 : 1.0 });
+    } else {
+      renderDust(time);
+    }
+
+    const bgPhoto = document.getElementById("bgPhoto");
+    if (bgPhoto && bgPhoto.classList.contains("is-ready")) {
+      bgPhoto.style.transform = `translate3d(${(-12 + 24 * p).toFixed(2)}px, ${(6 - 12 * p).toFixed(2)}px, 0) scale(${(1.04 + 0.06 * p).toFixed(4)})`;
+    }
+    const glow = document.getElementById("ambientGlow");
+    if (glow) {
+      const gx = Math.sin(p * Math.PI * 1.2) * 52;
+      const gy = Math.cos(p * Math.PI * 0.9) * 28;
+      glow.style.transform = `translate3d(${gx.toFixed(2)}px, ${gy.toFixed(2)}px, 0) scale(${(1 + 0.09 * p).toFixed(4)})`;
+    }
+
+    // 2. CinemaV6 3D Document Camera Sweep (perspective(1400px) + tilted archival parchment sweep)
+    const entryP = v6 ? v6.beat(time, 0, Math.min(0.65, dur * 0.16), "expo") : easeOutCubic(clamp01(time / Math.min(0.60, dur * 0.15)));
+    const camEl = document.getElementById("docCamera");
+    camEl.style.opacity = entryP.toFixed(4);
+    if (v6 && typeof v6.camera3D === "function") {
+      const cam = v6.camera3D(null, time, "doc_sweep", 0.88, dur);
+      const liftY = (1 - entryP) * 24;
+      camEl.style.transform =
+        `perspective(1400px) translate3d(${cam.tx.toFixed(2)}px, ${(cam.ty + liftY).toFixed(2)}px, ${cam.tz.toFixed(2)}px) ` +
+        `rotateX(${cam.rx.toFixed(3)}deg) rotateY(${cam.ry.toFixed(3)}deg) rotateZ(${cam.rz.toFixed(3)}deg) ` +
+        `scale(${(cam.scale * 0.96).toFixed(5)})`;
+    } else {
+      const camScale = 1.0 + 0.04 * easeInOutCubic(p);
+      camEl.style.transform = `perspective(1400px) translate3d(0, ${((1 - entryP) * 18 - 6 * p).toFixed(2)}px, 0) rotateX(4deg) rotateY(-2deg) scale(${camScale.toFixed(5)})`;
+    }
+
+    // 3. Source label & golden rule reveal (Act 1)
+    const headerEl = document.getElementById("docHeader");
+    if (!headerEl.classList.contains("is-empty")) {
+      const headerP = v6 ? v6.beat(time, 0.05, Math.min(0.62, dur * 0.16), "spring") : easeOutCubic(clamp01((time - 0.05) / Math.min(0.55, dur * 0.14)));
+      headerEl.style.opacity = clamp01(headerP).toFixed(4);
+      headerEl.style.transform = `translate3d(0, ${((1 - headerP) * 14).toFixed(2)}px, 0)`;
+
+      const ruleP = v6 ? v6.beat(time, 0.10, Math.min(0.82, dur * 0.22), "cubic") : easeInOutCubic(clamp01((time - 0.10) / Math.min(0.7, dur * 0.20)));
+      document.getElementById("headerRule").style.transform = `scaleX(${ruleP.toFixed(4)})`;
+    }
+
+    // 4. Word-by-word kinetic reveal across first 55% of total duration
+    const totalWords = wordItems.length;
+    const revealStart = Math.min(0.18, dur * 0.05);
+    const revealEnd = Math.max(revealStart + 0.45, dur * 0.55);
+    const revealSpan = revealEnd - revealStart;
+    const wordAnimDur = Math.max(0.24, Math.min(0.52, (revealSpan / Math.max(1, totalWords)) * 2.6));
+
+    const wordFinishTimes = new Array(totalWords);
+    const nonPunctTotal = Math.max(1, wordItems.filter(w => !w.isPunct).length);
+    for (let i = 0; i < totalWords; i++) {
+      const item = wordItems[i];
+      const wIdx = item.wordIndex;
+      const frac = nonPunctTotal > 1 ? wIdx / (nonPunctTotal - 1) : 0;
+      const wStart = revealStart + frac * Math.max(0.05, revealSpan - wordAnimDur * 0.55);
+      const wp = v6 ? v6.easeOutExpo(clamp01((time - wStart) / wordAnimDur)) : easeOutCubic(clamp01((time - wStart) / wordAnimDur));
+      item._wp = wp;
+      wordFinishTimes[wIdx] = wStart + wordAnimDur * 0.78;
+    }
+
+    // 5. Continuous amber/gold felt-tip highlighter sweep + glowing leading pen nib + dynamic spotlight
+    const gCount = hlGroups.length;
+    let maxHighlightEngagement = 0;
+    let activeSpotX = 50;
+    let activeSpotY = 56;
+    const highlightedSet = new Set();
+
+    for (let g = 0; g < gCount; g++) {
+      const grp = hlGroups[g];
+      for (let w = 0; w < grp.words.length; w++) highlightedSet.add(grp.words[w].el);
+
+      const anchorReady = wordFinishTimes[grp.maxWordIndex] !== undefined
+        ? wordFinishTimes[grp.maxWordIndex]
+        : revealEnd * 0.6;
+      const hlStart = Math.min(dur * 0.78, Math.max(anchorReady + 0.06, dur * (0.26 + g * 0.16)));
+      const hlDur = Math.max(0.38, Math.min(1.05, (dur * 0.88 - hlStart) / Math.max(1, gCount - g) + 0.25));
+      const groupP = v6 ? v6.beat(time, hlStart, hlStart + hlDur, "cubic") : easeInOutCubic(clamp01((time - hlStart) / hlDur));
+
+      grp.el.style.setProperty("--hl-p", groupP.toFixed(4));
+      // Glowing pen nib shines brightly while actively sweeping, fades gracefully at completion
+      const tipOp = groupP > 0.01 && groupP < 0.99 ? Math.sin(groupP * Math.PI) * 0.95 : 0;
+      grp.el.style.setProperty("--hl-tip-op", tipOp.toFixed(4));
+
+      if (groupP > 0.16) {
+        grp.el.classList.add("hl-lit");
+      } else {
+        grp.el.classList.remove("hl-lit");
+      }
+
+      if (groupP > maxHighlightEngagement) {
+        maxHighlightEngagement = groupP;
+      }
+      if (groupP > 0.02) {
+        activeSpotX = 24 + groupP * 54;
+        activeSpotY = 44 + (g / Math.max(1, gCount)) * 22;
+      }
+    }
+
+    // Apply kinetic word opacity + gentle spotlight dimming on non-highlighted passages once highlight sweeps in
+    const nonHlDimFactor = gCount > 0 ? (1 - 0.36 * maxHighlightEngagement) : 1;
+    for (let i = 0; i < totalWords; i++) {
+      const item = wordItems[i];
+      const wp = item._wp || 0;
+      const el = item.el;
+      const isHighlightedWord = highlightedSet.has(el);
+      const finalOp = wp * (isHighlightedWord ? 1 : nonHlDimFactor);
+      if (item.isPunct) {
+        el.style.opacity = finalOp.toFixed(4);
+      } else {
+        const dy = (1 - wp) * 14;
+        el.style.opacity = finalOp.toFixed(4);
+        el.style.transform = wp >= 0.999 ? "none" : `translate3d(0, ${dy.toFixed(2)}px, 0)`;
+        el.style.filter = "none";
+      }
+    }
+
+    // Dynamic spotlight layer illuminates the active highlighted region
+    const spotEl = document.getElementById("docSpotlight");
+    if (spotEl) {
+      spotEl.style.opacity = (maxHighlightEngagement * 0.92).toFixed(4);
+      spotEl.style.setProperty("--spot-x", activeSpotX.toFixed(1) + "%");
+      spotEl.style.setProperty("--spot-y", activeSpotY.toFixed(1) + "%");
+    }
+  }
+
+  window.initMotion = initMotion;
+  window.setTime = setTime;
+
+  initMotion(window.__MOTION_DATA__ !== undefined ? window.__MOTION_DATA__ : null);
+})();
+</script>
+</body>
+</html>

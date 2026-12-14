@@ -1,0 +1,1086 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8" />
+<title>Cinematic Scene v3.8 — BelgeselStudyosu</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    background: #EFE6D4;
+    color: #1A1510;
+    font-family: Georgia, "Times New Roman", "Palatino Linotype", serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .stage {
+    position: relative;
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    background: var(--theme-paper, #EFE6D4);
+    perspective: 1450px;
+  }
+  .stage.theme-dark {
+    background: var(--theme-bg, #162640);
+    color: var(--theme-ink, #F6F2EA);
+  }
+
+  /* Optional atmospheric 2.5D photo backdrop */
+  .bg-photo-rig {
+    position: absolute;
+    inset: -60px;
+    width: 2040px;
+    height: 1200px;
+    z-index: 0;
+    display: none;
+    transform-style: preserve-3d;
+    will-change: transform;
+  }
+  .bg-photo-rig.has-photo {
+    display: block;
+  }
+  .bg-photo-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    filter: contrast(1.05) brightness(0.84) saturate(0.95);
+  }
+
+  #sceneCanvas {
+    position: absolute;
+    inset: 0;
+    width: 1920px;
+    height: 1080px;
+    display: block;
+    z-index: 2;
+  }
+  .stage.has-bg-photo #sceneCanvas {
+    opacity: 0.34;
+    mix-blend-mode: soft-light;
+  }
+
+  #actorsCanvas {
+    position: absolute;
+    inset: 0;
+    width: 1920px;
+    height: 1080px;
+    display: block;
+    z-index: 5;
+    pointer-events: none;
+  }
+
+  /* WCAG Readability Scrim — Light palettes stay bright & airy; Dark palette uses clean sapphire veil */
+  .readability-scrim {
+    position: absolute;
+    inset: 0;
+    z-index: 6;
+    pointer-events: none;
+    background:
+      radial-gradient(ellipse 64% 46% at 50% 41%, rgba(252, 245, 232, 0.42) 0%, rgba(252, 245, 232, 0.14) 56%, transparent 100%);
+  }
+  .stage.theme-dark .readability-scrim,
+  .stage.has-bg-photo .readability-scrim {
+    background:
+      radial-gradient(ellipse 68% 58% at 50% 46%, rgba(12, 24, 46, 0.46) 0%, rgba(10, 20, 38, 0.22) 60%, rgba(8, 16, 32, 0.56) 100%);
+  }
+
+  /* Deterministic 35mm Organic Film Grain Canvas (0 Math.random) */
+  #grainCanvas {
+    position: absolute;
+    inset: 0;
+    width: 1920px;
+    height: 1080px;
+    pointer-events: none;
+    opacity: 0.068;
+    mix-blend-mode: soft-light;
+    z-index: 9;
+  }
+  .stage.palette-ivory_parchment #grainCanvas {
+    opacity: 0.085;
+    mix-blend-mode: multiply;
+  }
+
+  /* Gentle optical vignette — never muddy dark brown on light palettes */
+  .vignette {
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(ellipse 84% 78% at 50% 50%, transparent 56%, rgba(72, 54, 34, 0.16) 100%);
+    pointer-events: none;
+    z-index: 14;
+  }
+  .stage.theme-dark .vignette,
+  .stage.has-bg-photo .vignette {
+    background: radial-gradient(ellipse 82% 76% at 50% 50%, transparent 48%, rgba(8, 15, 30, 0.68) 100%);
+  }
+
+  /* Center editorial typography overlay — positioned cleanly above the bottom 18% Kinetic Subtitle zone */
+  .content-layer {
+    position: absolute;
+    inset: 0;
+    z-index: 12;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 84px 180px 260px 180px;
+    text-align: center;
+    will-change: transform, opacity;
+  }
+
+  .era-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 18px;
+    margin-bottom: 24px;
+    opacity: 0;
+  }
+  .era-row.is-empty {
+    display: none;
+  }
+  .era-line {
+    width: 58px;
+    height: 1.5px;
+    background: linear-gradient(90deg, transparent, rgba(138, 90, 20, 0.85));
+  }
+  .era-line.right {
+    background: linear-gradient(90deg, rgba(138, 90, 20, 0.85), transparent);
+  }
+  .stage.theme-dark .era-line,
+  .stage.has-bg-photo .era-line {
+    background: linear-gradient(90deg, transparent, rgba(242, 196, 94, 0.88));
+  }
+  .stage.theme-dark .era-line.right,
+  .stage.has-bg-photo .era-line.right {
+    background: linear-gradient(90deg, rgba(242, 196, 94, 0.88), transparent);
+  }
+
+  .era-label {
+    font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Arial, sans-serif;
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: 0.28em;
+    text-transform: uppercase;
+    color: #6B420B;
+    text-shadow: 0 1px 10px rgba(255, 248, 234, 0.68);
+  }
+  .stage.theme-dark .era-label,
+  .stage.has-bg-photo .era-label {
+    color: #F2C45E;
+    text-shadow: 0 2px 16px rgba(8, 14, 28, 0.78);
+  }
+
+  .headline {
+    max-width: 1460px;
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 74px;
+    font-weight: 600;
+    line-height: 1.20;
+    letter-spacing: 0.01em;
+    color: #1A1510;
+    text-shadow:
+      0 2px 18px rgba(255, 249, 236, 0.65),
+      0 1px 4px rgba(255, 250, 240, 0.50);
+  }
+  .stage.palette-ivory_parchment .headline {
+    color: #1B1610;
+  }
+  .stage.theme-dark .headline,
+  .stage.has-bg-photo .headline {
+    color: #F6F2EA;
+    text-shadow:
+      0 6px 32px rgba(6, 12, 24, 0.78),
+      0 2px 10px rgba(6, 12, 24, 0.65);
+  }
+
+  .hw {
+    display: inline-block;
+    opacity: 0;
+    transform: translate3d(0, 22px, 0);
+    will-change: transform, opacity, filter;
+  }
+
+  .divider {
+    width: 164px;
+    height: 2px;
+    margin: 30px 0 24px 0;
+    background: linear-gradient(90deg, transparent 0%, #B47B1B 50%, transparent 100%);
+    transform: scaleX(0);
+    transform-origin: center;
+    opacity: 0.92;
+  }
+  .stage.theme-dark .divider,
+  .stage.has-bg-photo .divider {
+    background: linear-gradient(90deg, transparent 0%, #EAB649 50%, transparent 100%);
+  }
+
+  .divider.is-empty,
+  .headline.is-empty {
+    display: none;
+  }
+</style>
+<script src="cinema_actors.js"></script>
+</head>
+<body>
+  <div id="stage" class="stage theme-light palette-golden_dawn">
+    <div id="bgPhotoRig" class="bg-photo-rig">
+      <img id="bgPhotoImg" class="bg-photo-img" alt="" src="{{SCENE_IMAGE}}" />
+    </div>
+    <canvas id="sceneCanvas" width="1920" height="1080"></canvas>
+    <canvas id="actorsCanvas" width="1920" height="1080"></canvas>
+    <div class="readability-scrim"></div>
+    <canvas id="grainCanvas" width="1920" height="1080"></canvas>
+
+    <main id="contentLayer" class="content-layer">
+      <div id="eraRow" class="era-row">
+        <span class="era-line"></span>
+        <span id="eraLabel" class="era-label"></span>
+        <span class="era-line right"></span>
+      </div>
+      <h1 id="headlineEl" class="headline"></h1>
+      <div id="dividerEl" class="divider"></div>
+    </main>
+
+    <div class="vignette"></div>
+  </div>
+
+<script>
+(function () {
+  const VALID_PALETTES = new Set([
+    "golden_dawn",
+    "daylight_steppe",
+    "ivory_parchment",
+    "twilight_silver"
+  ]);
+
+  const LIVING_ACTOR_TYPES = new Set([
+    "vultures", "soaring_vultures", "raptors", "akbaba", "akbabalar",
+    "bird_flock", "birds",
+    "deer", "running_deer", "gazelle", "ceylan", "geyik",
+    "running_animals", "animals", "herd",
+    "walking_caravan", "caravan", "humans", "explorers",
+    "wheat", "falling_wheat", "golden_wheat", "grain", "bugday", "buğday",
+    "sailing_ship", "ship", "vessel"
+  ]);
+
+  const DEFAULT_DATA = {
+    palette: "golden_dawn",
+    eraLabel: "M.Ö. 9600 · YUKARI MEZOPOTAMYA",
+    headline: "İnsanlığın İlk Kutsal Eşiği"
+  };
+
+  const SCENE_IMAGE_TOKEN = "{{" + "SCENE_IMAGE" + "}}";
+  let activePalette = "golden_dawn";
+  let activeThemeMode = "light"; // 'light' | 'dark'
+  let hasBgPhoto = false;
+  let headlineWords = [];
+  let activeActors = [];
+  let grainBuilt = false;
+
+  // Deterministic PRNG (ZERO Math.random anywhere!)
+  function createRng(seed) {
+    let s = seed >>> 0;
+    return function () {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+  }
+
+  // Build deterministic 35mm fine film grain + organic paper micro-specks onto #grainCanvas
+  function buildDeterministicFilmGrain() {
+    if (grainBuilt) return;
+    const canvas = document.getElementById("grainCanvas");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const tileSize = 256;
+    const tile = document.createElement("canvas");
+    tile.width = tileSize;
+    tile.height = tileSize;
+    const tCtx = tile.getContext("2d");
+    const imgData = tCtx.createImageData(tileSize, tileSize);
+    const buf = imgData.data;
+    const rng = createRng(3829173);
+
+    for (let i = 0; i < buf.length; i += 4) {
+      // Soft Gaussian-like film grain distribution (sum of 2 uniform samples)
+      const n = (rng() + rng()) * 0.5;
+      const v = Math.round(70 + n * 165);
+      buf[i] = v;
+      buf[i + 1] = Math.round(v * 0.985);
+      buf[i + 2] = Math.round(v * 0.955);
+      buf[i + 3] = 255;
+    }
+    tCtx.putImageData(imgData, 0, 0);
+
+    // Subtle organic paper fibers inside tile
+    tCtx.strokeStyle = "rgba(110, 88, 58, 0.16)";
+    tCtx.lineWidth = 0.7;
+    for (let f = 0; f < 22; f++) {
+      const fx = rng() * tileSize;
+      const fy = rng() * tileSize;
+      const len = 8 + rng() * 22;
+      const ang = (rng() - 0.5) * 0.4;
+      tCtx.beginPath();
+      tCtx.moveTo(fx, fy);
+      tCtx.lineTo(fx + Math.cos(ang) * len, fy + Math.sin(ang) * len);
+      tCtx.stroke();
+    }
+
+    const pat = ctx.createPattern(tile, "repeat");
+    if (pat) {
+      ctx.fillStyle = pat;
+      ctx.fillRect(0, 0, 1920, 1080);
+    }
+    grainBuilt = true;
+  }
+
+  // Pre-seeded deterministic stars, clouds, dust motes
+  const STARS = [];
+  (function () {
+    const r = createRng(404199);
+    for (let i = 0; i < 240; i++) {
+      STARS.push({
+        angle: r() * Math.PI * 2,
+        dist: 40 + Math.pow(r(), 0.72) * 1180,
+        size: 0.7 + r() * 2.2,
+        phase: r() * Math.PI * 2,
+        speed: 0.6 + r() * 1.9,
+        warmth: r()
+      });
+    }
+  })();
+
+  const CONSTELLATION_NODES = [
+    { x: 340, y: 260 }, { x: 480, y: 210 }, { x: 640, y: 280 }, { x: 560, y: 390 },
+    { x: 1260, y: 230 }, { x: 1410, y: 190 }, { x: 1560, y: 265 }, { x: 1480, y: 390 }, { x: 1660, y: 350 },
+    { x: 860, y: 170 }, { x: 1010, y: 145 }, { x: 1120, y: 235 }
+  ];
+  const CONSTELLATION_EDGES = [
+    [0, 1], [1, 2], [2, 3], [3, 0],
+    [4, 5], [5, 6], [6, 7], [6, 8], [4, 7],
+    [9, 10], [10, 11], [2, 9], [11, 4]
+  ];
+
+  const MOTES = [];
+  (function () {
+    const r = createRng(771231);
+    for (let i = 0; i < 72; i++) {
+      MOTES.push({
+        x0: r() * 1920,
+        y0: r() * 1080,
+        r: 1.2 + r() * 3.0,
+        vx: (r() - 0.5) * 18,
+        vy: -(8 + r() * 22),
+        phase: r() * Math.PI * 2,
+        amp: 12 + r() * 24,
+        alpha: 0.16 + r() * 0.36
+      });
+    }
+  })();
+
+  const CLOUDS = [];
+  (function () {
+    const r = createRng(618442);
+    for (let i = 0; i < 11; i++) {
+      CLOUDS.push({
+        x0: r() * 2240 - 160,
+        y: 110 + r() * 340,
+        rx: 170 + r() * 240,
+        ry: 24 + r() * 34,
+        speed: 6 + r() * 14,
+        alpha: 0.18 + r() * 0.24
+      });
+    }
+  })();
+
+  function clamp01(x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
+  function easeOutCubic(x) { const t = clamp01(x); return 1 - Math.pow(1 - t, 3); }
+  function easeInOutCubic(x) {
+    const t = clamp01(x);
+    return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+  }
+
+  function drawSunlitMotes(ctx, t, colorRgb, count, yMin, yMax) {
+    const limit = Math.min(count, MOTES.length);
+    for (let i = 0; i < limit; i++) {
+      const m = MOTES[i];
+      const spanY = Math.max(120, yMax - yMin);
+      const x = ((m.x0 + m.vx * t + Math.sin(t * 0.7 + m.phase) * m.amp) % 1920 + 1920) % 1920;
+      const y = yMin + (((m.y0 + m.vy * t) % spanY) + spanY) % spanY;
+      const pulse = 0.5 + 0.5 * Math.sin(t * 1.5 + m.phase);
+      const a = m.alpha * pulse;
+      const g = ctx.createRadialGradient(x, y, 0, x, y, m.r * 3.8);
+      g.addColorStop(0, `rgba(${colorRgb}, ${a.toFixed(3)})`);
+      g.addColorStop(1, `rgba(${colorRgb}, 0)`);
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(x, y, m.r * 3.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // PALETTE 1: golden_dawn — Warm Dawn Sky (#6E859E -> #E6B980 -> #F7E3BE) + Sunlit Layered Horizons
+  function renderGoldenDawn(ctx, t, p) {
+    const sky = ctx.createLinearGradient(0, 0, 0, 820);
+    sky.addColorStop(0, "#6E859E");
+    sky.addColorStop(0.46, "#E6B980");
+    sky.addColorStop(0.86, "#F7E3BE");
+    sky.addColorStop(1, "#FBF0D9");
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, 1920, 1080);
+
+    // Rising morning sun halo
+    const sunX = 1040 + (p - 0.5) * 44;
+    const sunY = 670 - p * 46;
+    const sunGlow = ctx.createRadialGradient(sunX, sunY, 18, sunX, sunY, 680);
+    sunGlow.addColorStop(0, "rgba(255, 252, 238, 0.95)");
+    sunGlow.addColorStop(0.22, "rgba(252, 224, 158, 0.62)");
+    sunGlow.addColorStop(0.55, "rgba(235, 184, 114, 0.20)");
+    sunGlow.addColorStop(1, "rgba(235, 184, 114, 0)");
+    ctx.fillStyle = sunGlow;
+    ctx.fillRect(0, 0, 1920, 1080);
+
+    // Soft sunlit morning clouds
+    for (let i = 0; i < CLOUDS.length; i++) {
+      const c = CLOUDS[i];
+      const cx = ((c.x0 + t * c.speed) % 2320 + 2320) % 2320 - 200;
+      const cg = ctx.createRadialGradient(cx, c.y, 10, cx, c.y, c.rx);
+      cg.addColorStop(0, `rgba(255, 246, 228, ${(c.alpha * 0.72).toFixed(3)})`);
+      cg.addColorStop(1, "rgba(255, 240, 212, 0)");
+      ctx.save();
+      ctx.translate(cx, c.y);
+      ctx.scale(1, c.ry / c.rx);
+      ctx.fillStyle = cg;
+      ctx.beginPath();
+      ctx.arc(0, 0, c.rx, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Distant sunlit mist mountains (warm dusty lavender-sandstone — bright & atmospheric)
+    const farShift = -p * 26;
+    ctx.fillStyle = "#C9AF90";
+    ctx.beginPath();
+    ctx.moveTo(-80, 1080);
+    ctx.lineTo(-80, 690);
+    ctx.quadraticCurveTo(320 + farShift, 565, 680 + farShift, 655);
+    ctx.quadraticCurveTo(1040 + farShift, 545, 1420 + farShift, 645);
+    ctx.quadraticCurveTo(1720 + farShift, 575, 2020, 675);
+    ctx.lineTo(2020, 1080);
+    ctx.closePath();
+    ctx.fill();
+
+    // Mid warm golden-ochre hills
+    const midShift = -p * 54;
+    const midGrad = ctx.createLinearGradient(0, 650, 0, 1080);
+    midGrad.addColorStop(0, "#C79F6D");
+    midGrad.addColorStop(1, "#A87E4E");
+    ctx.fillStyle = midGrad;
+    ctx.beginPath();
+    ctx.moveTo(-80, 1080);
+    ctx.lineTo(-80, 765);
+    ctx.bezierCurveTo(340 + midShift, 690, 660 + midShift, 790, 1040 + midShift, 745);
+    ctx.bezierCurveTo(1380 + midShift, 705, 1680 + midShift, 780, 2020, 735);
+    ctx.lineTo(2020, 1080);
+    ctx.closePath();
+    ctx.fill();
+
+    // Foreground sunlit earth terrace (medium warm ochre-sand so #221810 actors stand out sharply!)
+    const fgShift = -p * 86;
+    const fgGrad = ctx.createLinearGradient(0, 820, 0, 1080);
+    fgGrad.addColorStop(0, "#B78E5D");
+    fgGrad.addColorStop(1, "#8D683F");
+    ctx.fillStyle = fgGrad;
+    ctx.beginPath();
+    ctx.moveTo(-100, 1080);
+    ctx.lineTo(-100, 865);
+    ctx.bezierCurveTo(320 + fgShift, 825, 680 + fgShift, 892, 1140 + fgShift, 855);
+    ctx.bezierCurveTo(1520 + fgShift, 826, 1780 + fgShift, 872, 2020, 850);
+    ctx.lineTo(2020, 1080);
+    ctx.closePath();
+    ctx.fill();
+
+    // Subtle diagonal warm morning sunbeams
+    ctx.save();
+    for (let i = 0; i < 4; i++) {
+      const sway = Math.sin(t * 0.4 + i * 1.2) * 28;
+      const topX = 680 + i * 240 + sway * 0.4;
+      const botX = 380 + i * 310 + sway;
+      const g = ctx.createLinearGradient(topX, 0, botX, 900);
+      g.addColorStop(0, "rgba(255, 250, 232, 0.22)");
+      g.addColorStop(0.6, "rgba(252, 228, 174, 0.10)");
+      g.addColorStop(1, "rgba(252, 228, 174, 0)");
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(topX - 50, 0);
+      ctx.lineTo(topX + 50, 0);
+      ctx.lineTo(botX + 135, 920);
+      ctx.lineTo(botX - 135, 920);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+
+    drawSunlitMotes(ctx, t, "255, 248, 220", 48, 120, 960);
+  }
+
+  // PALETTE 2: daylight_steppe — Crisp Sky Blue (#7FA6C9 -> #DCE4E8 -> #E8D5B0) + Open Steppe Horizon
+  function renderDaylightSteppe(ctx, t, p) {
+    const sky = ctx.createLinearGradient(0, 0, 0, 800);
+    sky.addColorStop(0, "#7FA6C9");
+    sky.addColorStop(0.54, "#DCE4E8");
+    sky.addColorStop(0.90, "#E8D5B0");
+    sky.addColorStop(1, "#F2E3C6");
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, 1920, 1080);
+
+    // Soft bright daylight sun glow
+    const sunX = 1360 - p * 42;
+    const sunY = 260 + p * 18;
+    const sunGlow = ctx.createRadialGradient(sunX, sunY, 16, sunX, sunY, 540);
+    sunGlow.addColorStop(0, "rgba(255, 253, 244, 0.90)");
+    sunGlow.addColorStop(0.30, "rgba(255, 244, 214, 0.36)");
+    sunGlow.addColorStop(1, "rgba(255, 244, 214, 0)");
+    ctx.fillStyle = sunGlow;
+    ctx.fillRect(0, 0, 1920, 1080);
+
+    // Airy drifting daylight clouds
+    for (let i = 0; i < CLOUDS.length; i++) {
+      const c = CLOUDS[i];
+      const cx = ((c.x0 + t * c.speed * 1.15) % 2320 + 2320) % 2320 - 200;
+      const cg = ctx.createRadialGradient(cx, c.y, 12, cx, c.y, c.rx);
+      cg.addColorStop(0, `rgba(255, 255, 255, ${(c.alpha * 0.88).toFixed(3)})`);
+      cg.addColorStop(0.65, `rgba(244, 248, 252, ${(c.alpha * 0.36).toFixed(3)})`);
+      cg.addColorStop(1, "rgba(244, 248, 252, 0)");
+      ctx.save();
+      ctx.translate(cx, c.y);
+      ctx.scale(1, c.ry / c.rx);
+      ctx.fillStyle = cg;
+      ctx.beginPath();
+      ctx.arc(0, 0, c.rx, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Far sunlit mountain plateau
+    const farShift = -p * 24;
+    ctx.fillStyle = "#C3C7C0";
+    ctx.beginPath();
+    ctx.moveTo(-80, 1080);
+    ctx.lineTo(-80, 710);
+    ctx.quadraticCurveTo(380 + farShift, 615, 780 + farShift, 690);
+    ctx.quadraticCurveTo(1220 + farShift, 600, 1640 + farShift, 685);
+    ctx.lineTo(2020, 670);
+    ctx.lineTo(2020, 1080);
+    ctx.closePath();
+    ctx.fill();
+
+    // Mid rolling golden steppe plain
+    const midShift = -p * 52;
+    const steppeMid = ctx.createLinearGradient(0, 700, 0, 1080);
+    steppeMid.addColorStop(0, "#DECBA4");
+    steppeMid.addColorStop(1, "#C2AB7E");
+    ctx.fillStyle = steppeMid;
+    ctx.beginPath();
+    ctx.moveTo(-80, 1080);
+    ctx.lineTo(-80, 765);
+    ctx.bezierCurveTo(360 + midShift, 725, 760 + midShift, 785, 1180 + midShift, 750);
+    ctx.bezierCurveTo(1540 + midShift, 722, 1780 + midShift, 770, 2020, 755);
+    ctx.lineTo(2020, 1080);
+    ctx.closePath();
+    ctx.fill();
+
+    // Foreground sunlit steppe meadow ridge (bright warm sand-gold for sharp dark silhouettes!)
+    const fgShift = -p * 84;
+    const steppeFg = ctx.createLinearGradient(0, 830, 0, 1080);
+    steppeFg.addColorStop(0, "#CCB483");
+    steppeFg.addColorStop(1, "#A98F5F");
+    ctx.fillStyle = steppeFg;
+    ctx.beginPath();
+    ctx.moveTo(-100, 1080);
+    ctx.lineTo(-100, 862);
+    ctx.bezierCurveTo(340 + fgShift, 835, 760 + fgShift, 882, 1220 + fgShift, 852);
+    ctx.bezierCurveTo(1600 + fgShift, 830, 1820 + fgShift, 868, 2020, 848);
+    ctx.lineTo(2020, 1080);
+    ctx.closePath();
+    ctx.fill();
+
+    // Delicate wind-swept sunlit steppe horizon haze band
+    const haze = ctx.createLinearGradient(0, 690, 0, 860);
+    haze.addColorStop(0, "rgba(255, 249, 234, 0)");
+    haze.addColorStop(0.5, "rgba(255, 249, 234, 0.24)");
+    haze.addColorStop(1, "rgba(255, 249, 234, 0)");
+    ctx.fillStyle = haze;
+    ctx.fillRect(0, 690, 1920, 170);
+
+    drawSunlitMotes(ctx, t, "255, 250, 232", 42, 140, 960);
+  }
+
+  // PALETTE 3: ivory_parchment — Warm Archival Ivory (#EFE6D4 -> #DFCEB2) + Classical Stone & Gold Geometry
+  function renderIvoryParchment(ctx, t, p) {
+    const bg = ctx.createLinearGradient(0, 0, 1920, 1080);
+    bg.addColorStop(0, "#F3EBDC");
+    bg.addColorStop(0.52, "#EFE6D4");
+    bg.addColorStop(1, "#DFCEB2");
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, 1920, 1080);
+
+    // Warm sunlit center illumination pool
+    const pool = ctx.createRadialGradient(960 + (p - 0.5) * 60, 460, 40, 960, 480, 920);
+    pool.addColorStop(0, "rgba(255, 252, 244, 0.72)");
+    pool.addColorStop(0.65, "rgba(239, 230, 212, 0.14)");
+    pool.addColorStop(1, "rgba(186, 158, 114, 0.18)");
+    ctx.fillStyle = pool;
+    ctx.fillRect(0, 0, 1920, 1080);
+
+    // Subtle editorial architectural framing & archival concentric astrolabe geometry
+    const cx = 960;
+    const cy = 510;
+    ctx.save();
+    ctx.strokeStyle = "rgba(148, 104, 34, 0.14)";
+    ctx.lineWidth = 1.2;
+    [250, 390, 540, 710].forEach((rad, idx) => {
+      ctx.beginPath();
+      ctx.arc(cx, cy, rad + p * (idx % 2 === 0 ? 12 : -10), 0, Math.PI * 2);
+      ctx.stroke();
+    });
+
+    // Subtle classical stone pilasters at left and right edges (soft sandstone depth)
+    const pShift = (p - 0.5) * -32;
+    ctx.fillStyle = "rgba(154, 126, 88, 0.14)";
+    ctx.fillRect(110 + pShift, 120, 56, 840);
+    ctx.fillRect(92 + pShift, 104, 92, 24);
+    ctx.fillRect(1754 + pShift, 120, 56, 840);
+    ctx.fillRect(1736 + pShift, 104, 92, 24);
+
+    // Fine gold manuscript double border
+    ctx.strokeStyle = "rgba(164, 116, 36, 0.28)";
+    ctx.lineWidth = 1.4;
+    ctx.strokeRect(48, 44, 1824, 992);
+    ctx.strokeStyle = "rgba(164, 116, 36, 0.14)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(58, 54, 1804, 972);
+    ctx.restore();
+
+    drawSunlitMotes(ctx, t, "182, 134, 48", 34, 80, 960);
+  }
+
+  // PALETTE 4: twilight_silver — Clean Deep Sapphire-Navy (#162640 -> #2E4A70) + Silver-Gold Constellations
+  function renderTwilightSilver(ctx, t, p) {
+    const bg = ctx.createLinearGradient(0, 0, 0, 1080);
+    bg.addColorStop(0, "#162640");
+    bg.addColorStop(0.55, "#21385A");
+    bg.addColorStop(1, "#2E4A70");
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, 1920, 1080);
+
+    // Luminous silver-sapphire atmospheric nebula
+    const neb1 = ctx.createRadialGradient(540 + p * 60, 340, 30, 540 + p * 60, 340, 580);
+    neb1.addColorStop(0, "rgba(128, 174, 232, 0.18)");
+    neb1.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = neb1;
+    ctx.fillRect(0, 0, 1920, 1080);
+
+    const neb2 = ctx.createRadialGradient(1420 - p * 50, 420, 30, 1420 - p * 50, 420, 520);
+    neb2.addColorStop(0, "rgba(242, 204, 124, 0.14)");
+    neb2.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = neb2;
+    ctx.fillRect(0, 0, 1920, 1080);
+
+    // Slowly rotating crisp silver & warm-gold starfield
+    const poleX = 960;
+    const poleY = 560;
+    const rot = t * 0.014;
+    for (let i = 0; i < STARS.length; i++) {
+      const st = STARS[i];
+      const ang = st.angle + rot;
+      const x = poleX + Math.cos(ang) * st.dist;
+      const y = poleY + Math.sin(ang) * st.dist * 0.72;
+      if (x < -10 || x > 1930 || y < -10 || y > 1020) continue;
+      const tw = 0.45 + 0.55 * Math.sin(t * st.speed + st.phase);
+      const col = st.warmth > 0.65 ? "255, 236, 186" : st.warmth > 0.3 ? "236, 244, 255" : "196, 220, 252";
+      ctx.fillStyle = `rgba(${col}, ${(0.34 + 0.64 * tw).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(x, y, st.size, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Progressive golden-ivory constellation lines
+    const driftX = (p - 0.5) * 28;
+    const drawProg = easeInOutCubic(clamp01((p - 0.06) / 0.68));
+    const totalEdges = CONSTELLATION_EDGES.length;
+    ctx.lineWidth = 1.5;
+    CONSTELLATION_EDGES.forEach(([aIdx, bIdx], idx) => {
+      const segP = clamp01(drawProg * totalEdges - idx);
+      if (segP <= 0) return;
+      const a = CONSTELLATION_NODES[aIdx];
+      const b = CONSTELLATION_NODES[bIdx];
+      const ax = a.x + driftX;
+      const bx = b.x + driftX;
+      const curX = ax + (bx - ax) * segP;
+      const curY = a.y + (b.y - a.y) * segP;
+      ctx.strokeStyle = "rgba(246, 214, 134, 0.42)";
+      ctx.beginPath();
+      ctx.moveTo(ax, a.y);
+      ctx.lineTo(curX, curY);
+      ctx.stroke();
+    });
+
+    CONSTELLATION_NODES.forEach((n, idx) => {
+      const nodeP = easeOutCubic(clamp01((p - 0.04 - idx * 0.035) / 0.14));
+      if (nodeP <= 0) return;
+      const nx = n.x + driftX;
+      const glow = ctx.createRadialGradient(nx, n.y, 0, nx, n.y, 15);
+      glow.addColorStop(0, `rgba(255, 244, 206, ${(0.90 * nodeP).toFixed(3)})`);
+      glow.addColorStop(1, "rgba(240, 194, 82, 0)");
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(nx, n.y, 15, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
+    // Subtle deep-indigo horizon ridge silhouette (never muddy brown)
+    ctx.fillStyle = "#101E34";
+    ctx.beginPath();
+    ctx.moveTo(0, 1080);
+    ctx.lineTo(0, 960);
+    ctx.quadraticCurveTo(480, 905, 960, 945);
+    ctx.quadraticCurveTo(1440, 980, 1920, 925);
+    ctx.lineTo(1920, 1080);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  function renderPaletteCanvas(t, p) {
+    const canvas = document.getElementById("sceneCanvas");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.clearRect(0, 0, 1920, 1080);
+
+    if (activePalette === "daylight_steppe") {
+      renderDaylightSteppe(ctx, t, p);
+    } else if (activePalette === "ivory_parchment") {
+      renderIvoryParchment(ctx, t, p);
+    } else if (activePalette === "twilight_silver") {
+      renderTwilightSilver(ctx, t, p);
+    } else {
+      renderGoldenDawn(ctx, t, p);
+    }
+  }
+
+  const GENERIC_TITLE_RE = /^(?:sahne|scene|clip|klip|b[öo]l[üu]m\s*yok|b[öo]l[üu]m|k[ıi]s[ıi]m|kare|g[öo]rsel|slide|shot|part|untitled|ba[şs]l[ıi]ks[ıi]z|tarihsel\s+sahne|belgesel\s+sahnesi)\s*(?:#|no\.?)?\s*\d*$/i;
+  function sanitizeCleanTitle(raw) {
+    const clean = String(raw || "").replace(/\s+/g, " ").trim();
+    return !clean || GENERIC_TITLE_RE.test(clean) ? "" : clean;
+  }
+
+  function extractContextText(data) {
+    return [
+      data.headline,
+      data.title,
+      data.eraLabel,
+      data.era,
+      data.subtitle,
+      data.subtext,
+      data.visualPrompt,
+      data.matchedExcerpt,
+      data.transcriptSnippet,
+      data._sceneContextText
+    ]
+      .filter(Boolean)
+      .join(" ")
+      .toLocaleLowerCase("tr-TR");
+  }
+
+  // v4.0-D: strict maritime gate — `ship` / `sailing_ship` (blue ocean strip + sailboat) only for real sea-voyage scenes
+  const MARITIME_RE = /(?<![a-zçğıöşü])(?:gemi|yelkenli|donanma|deniz\s+sefer|okyanus|akdeniz\s+ticaret|liman|kalyon|denizci|ship|sailing|fleet|voyage\s+at\s+sea|ocean|maritime|naval)/i;
+  const SHIP_FORBID_RE = /(?<![a-zçğıöşü])(?:tap[ıi]nak|ibadet|mabet|kutsal|tanr[ıi]|g[öo]bekli|s[üu]tun|ta[sş]\s+dev|ta[sş]\s+s[üu]tun|[cç][öo]l|g[öo]ky[üu]z|i[cç]\s+mek[aâ]n|temple|worship|sanctuary|shrine|pillar|monolith|desert|god(?:s|dess)?\b|deity)/i;
+  function shipAllowedForText(text) {
+    const t = String(text || "").toLocaleLowerCase("tr-TR");
+    return MARITIME_RE.test(t) && !SHIP_FORBID_RE.test(t);
+  }
+  const SHIP_ACTOR_TYPES = new Set(["ship", "sailing_ship", "vessel", "boat", "galley"]);
+  function buildCinematicActors(data) {
+    if (Array.isArray(data.actors) && data.actors.length > 0) {
+      const ctxForShip = extractContextText(data);
+      return data.actors
+        .filter((a) => a && typeof a === "object" && a.type)
+        .filter((a) => !SHIP_ACTOR_TYPES.has(String(a.type).trim().toLowerCase()) || shipAllowedForText(ctxForShip))
+        .slice(0, 3);
+    }
+    const text = extractContextText(data);
+    const CLOSEUP_OR_INTERIOR_RE =
+      /(?:(?:^|[^a-zçğıöşü])(?:y[üu]z[üu]?|kafatas[ıi]|kabartma|duvar|ev(?:i|de|in|ler)?|oda(?:s[ıi]|da|lar)?|i[cç](?:\s?mek[aâ]n|inde|eri)?|mezar|sarn[ıi][cç]|bulgu|alet|heyk(?:el)?|portre|yak[ıi]n\s?plan|detay|kemik|seramik|yaz[ıi]t|tablet|relief|skull|face|wall|house|room|interior|tomb|cistern|artifact|tool|close[\s-]?up)(?=$|[^a-zçğıöşü]))/i;
+    const WIDE_CARAVAN_LANDSCAPE_RE =
+      /(?:(?:^|[^a-zçğıöşü])(?:kervan|g[öo][cç](?:ü|ler|ebe)?|ç[öo]l(?:de|ü|ler)?|bozk[ıi]r|geni[sş]\s+(?:manzara|ova|vadi)|aç[ıi]k\s+(?:manzara|alan|arazi)|manzara|yolculuk|yol(?:da|lar|cu)?|caravan|migration|desert|steppe|wide\s+landscape|open\s+road)(?=$|[^a-zçğıöşü]))/i;
+    const isCloseupOrInterior = CLOSEUP_OR_INTERIOR_RE.test(text);
+
+    if (/(?:ceylan|geyik|avc[ıi]|yaban|hayvan|gazelle|deer)/i.test(text) && !isCloseupOrInterior) {
+      return [
+        { type: "deer", count: 5, y: 0.85, scale: 0.96, speed: 0.94, direction: 1, opacity: 0.96 }
+      ];
+    }
+    if (/(?:bu[gğ]day|tah[ıi]l|tar[ıi]m|hasat|tohum|[cç]ift[cç]i|ekmek|wheat|grain|harvest)/i.test(text)) {
+      return [
+        { type: "wheat", stalkCount: 34, grainCount: 44, scale: 1.0, speed: 0.9, wind: 1.0 }
+      ];
+    }
+    if (/(?:akbaba|kartal|[sş]ahin|kanat|ku[sş]|vulture|eagle|raptor|bird)/i.test(text) && !isCloseupOrInterior) {
+      return [
+        { type: "vultures", count: 5, y: 0.23, scale: 1.12, speed: 0.84, opacity: 0.96 }
+      ];
+    }
+    if (shipAllowedForText(text) && !isCloseupOrInterior) {
+      return [
+        { type: "sailing_ship", y: 0.78, scale: 0.95, speed: 0.85, direction: 1 }
+      ];
+    }
+    if (WIDE_CARAVAN_LANDSCAPE_RE.test(text) && !isCloseupOrInterior) {
+      return [
+        { type: "caravan", count: 6, y: 0.86, scale: 0.90, speed: 0.90, direction: 1, opacity: 0.96 }
+      ];
+    }
+    if (String(data.theme || "").trim().toLowerCase() === "cosmos_stars" || /(?:gece|y[ıi]ld[ıi]z|evren|kozmos|galaksi|tak[ıi]my[ıi]ld[ıi]z|night|stars|cosmos|galaxy)/i.test(text)) {
+      return [
+        { type: "atmosphere", mode: "starfall", intensity: 0.78, speed: 0.9 }
+      ];
+    }
+    return [];
+  }
+
+  function hasLivingActor(actors) {
+    if (!Array.isArray(actors)) return false;
+    return actors.some((a) => LIVING_ACTOR_TYPES.has(String(a && a.type || "").trim().toLowerCase()));
+  }
+
+  function resolveCinematicPalette(data, actors) {
+    const rawPalette = String(data.palette || "").trim().toLowerCase();
+    const rawTheme = String(data.theme || "").trim().toLowerCase();
+    const text = extractContextText(data);
+    const livingPresent = hasLivingActor(actors);
+
+    // HARD RULE: Whenever living outdoor actors are present, dark/brown/black is STRICTLY FORBIDDEN!
+    if (livingPresent) {
+      if (rawPalette === "daylight_steppe" || rawPalette === "golden_dawn" || rawPalette === "ivory_parchment") {
+        return rawPalette;
+      }
+      const actorTypes = actors.map((a) => String(a.type || "").toLowerCase());
+      if (
+        actorTypes.some((t) => ["deer", "running_deer", "gazelle", "ceylan", "geyik", "wheat", "falling_wheat", "sailing_ship", "ship", "running_animals"].includes(t)) ||
+        /(?:ceylan|geyik|bozk[ıi]r|tar[ıi]m|bu[gğ]day|hasat|ke[sş]if|sava[sş]|ordu|gemi|deniz|steppe|harvest|battle)/i.test(text)
+      ) {
+        return "daylight_steppe";
+      }
+      return "golden_dawn";
+    }
+
+    if (VALID_PALETTES.has(rawPalette)) {
+      return rawPalette;
+    }
+
+    if (
+      rawTheme === "cosmos_stars" ||
+      /(?:gece|y[ıi]ld[ıi]z|evren|kozmos|galaksi|astronomi|tak[ıi]my[ıi]ld[ıi]z|karanl[ıi]k\s+g[öo]ky[üu]z[üu]|night|stars|cosmos|galaxy)/i.test(text)
+    ) {
+      return "twilight_silver";
+    }
+
+    if (
+      rawTheme === "sacred_temple" ||
+      rawTheme === "evolution_tree" ||
+      /(?:felsefe|din|inan[cç]|tap[ıi]nak|ibadet|belge|yaz[ıi]t|tablet|mimari|s[üu]tun|bilim|kitap|kanun|an[ıi]t|philosophy|faith|temple|architecture|manuscript)/i.test(text)
+    ) {
+      return "ivory_parchment";
+    }
+
+    if (
+      /(?:ke[sş]if|tar[ıi]m|bu[gğ]day|do[gğ]a|bozk[ıi]r|ova|sava[sş]|ordu|meydan|steppe|nature|discovery|battle)/i.test(text)
+    ) {
+      return "daylight_steppe";
+    }
+
+    return "golden_dawn";
+  }
+
+  function isValidSceneImageUri(uri) {
+    const clean = String(uri || "").trim();
+    return Boolean(clean && clean !== SCENE_IMAGE_TOKEN && !clean.includes(SCENE_IMAGE_TOKEN));
+  }
+
+  function initMotion(rawData) {
+    buildDeterministicFilmGrain();
+    const isStandaloneDemo = rawData == null;
+    const data = isStandaloneDemo ? Object.assign({}, DEFAULT_DATA) : Object.assign({}, rawData);
+
+    activeActors = buildCinematicActors(data);
+    activePalette = resolveCinematicPalette(data, activeActors);
+    activeThemeMode = activePalette === "twilight_silver" ? "dark" : "light";
+
+    const stageEl = document.getElementById("stage");
+    stageEl.className = `stage theme-${activeThemeMode} palette-${activePalette}`;
+
+    // Optional atmospheric 2.5D background photo layer
+    const rigEl = document.getElementById("bgPhotoRig");
+    const imgEl = document.getElementById("bgPhotoImg");
+    const inlineSrc = imgEl ? (imgEl.getAttribute("src") || "") : "";
+    const bgSrc =
+      (isValidSceneImageUri(data.imageDataUri) ? data.imageDataUri : "") ||
+      (isValidSceneImageUri(data.backgroundImageDataUri) ? data.backgroundImageDataUri : "") ||
+      (isValidSceneImageUri(data.imagePath) ? data.imagePath : "") ||
+      (isValidSceneImageUri(data.backgroundImage) ? data.backgroundImage : "") ||
+      (isValidSceneImageUri(inlineSrc) ? inlineSrc : "");
+    hasBgPhoto = false;
+    rigEl.classList.remove("has-photo");
+    imgEl.onload = () => {
+      if (imgEl.naturalWidth > 0) {
+        hasBgPhoto = true;
+        stageEl.classList.add("has-bg-photo");
+        rigEl.classList.add("has-photo");
+      }
+    };
+    imgEl.onerror = () => {
+      hasBgPhoto = false;
+      stageEl.classList.remove("has-bg-photo");
+      rigEl.classList.remove("has-photo");
+      imgEl.removeAttribute("src");
+    };
+    if (bgSrc) {
+      if (imgEl.getAttribute("src") !== bgSrc) {
+        imgEl.src = bgSrc;
+      }
+      if (imgEl.complete && imgEl.naturalWidth > 0) {
+        hasBgPhoto = true;
+        stageEl.classList.add("has-bg-photo");
+        rigEl.classList.add("has-photo");
+      }
+    } else {
+      imgEl.removeAttribute("src");
+    }
+
+    const eraRow = document.getElementById("eraRow");
+    const eraEl = document.getElementById("eraLabel");
+    const eraText = sanitizeCleanTitle(
+      data.eraLabel !== undefined ? data.eraLabel : (isStandaloneDemo ? DEFAULT_DATA.eraLabel : "")
+    );
+    if (eraText) {
+      eraRow.classList.remove("is-empty");
+      eraEl.textContent = eraText;
+    } else {
+      eraRow.classList.add("is-empty");
+      eraEl.textContent = "";
+    }
+
+    const headlineEl = document.getElementById("headlineEl");
+    const dividerEl = document.getElementById("dividerEl");
+    headlineEl.innerHTML = "";
+    headlineWords = [];
+    const headlineStr = sanitizeCleanTitle(data.headline || data.title || "");
+    if (headlineStr) {
+      headlineEl.classList.remove("is-empty");
+      dividerEl.classList.remove("is-empty");
+      if (headlineStr.length > 52) {
+        headlineEl.style.fontSize = "56px";
+      } else if (headlineStr.length > 36) {
+        headlineEl.style.fontSize = "66px";
+      } else {
+        headlineEl.style.fontSize = "76px";
+      }
+
+      const words = headlineStr.split(/\s+/).filter(Boolean);
+      words.forEach((w, idx) => {
+        const span = document.createElement("span");
+        span.className = "hw";
+        span.textContent = w;
+        headlineEl.appendChild(span);
+        headlineWords.push(span);
+        if (idx < words.length - 1) {
+          headlineEl.appendChild(document.createTextNode(" "));
+        }
+      });
+    } else {
+      headlineEl.classList.add("is-empty");
+      dividerEl.classList.add("is-empty");
+    }
+
+    setTime(0, 5);
+  }
+
+  function setTime(t, duration) {
+    const dur = Math.max(0.5, Number(duration) || 5.0);
+    const p = clamp01(t / dur);
+
+    // 1. Render bright high-contrast palette canvas + optional 2.5D photo parallax
+    renderPaletteCanvas(t, p);
+    if (hasBgPhoto) {
+      const ep = easeInOutCubic(p);
+      const rigEl = document.getElementById("bgPhotoRig");
+      const bgScale = 1.05 + 0.08 * ep;
+      const rotY = -1.6 + 3.2 * ep;
+      const rotX = 0.8 - 1.5 * ep;
+      rigEl.style.transform = `translate3d(${(-16 + 32 * ep).toFixed(2)}px, ${(8 - 16 * ep).toFixed(2)}px, 0) rotateY(${rotY.toFixed(3)}deg) rotateX(${rotX.toFixed(3)}deg) scale(${bgScale.toFixed(5)})`;
+    }
+
+    // 2. Render CinemaActors with automatic high-contrast light/dark theme mode!
+    const actorsCanvas = document.getElementById("actorsCanvas");
+    if (actorsCanvas) {
+      const aCtx = actorsCanvas.getContext("2d");
+      if (aCtx) {
+        aCtx.clearRect(0, 0, 1920, 1080);
+        if (window.CinemaActors && activeActors.length > 0) {
+          const actorContrastMode = hasBgPhoto ? "dark" : activeThemeMode;
+          window.CinemaActors.renderActorList(aCtx, t, activeActors, 1920, 1080, dur, {
+            theme: actorContrastMode
+          });
+        }
+      }
+    }
+
+    // 3. Subtle slow cinema drift on editorial typography container
+    const contentLayer = document.getElementById("contentLayer");
+    const camScale = 0.98 + 0.038 * p;
+    contentLayer.style.transform = `scale(${camScale.toFixed(5)})`;
+
+    // 4. Eyebrow eraLabel reveal (0% -> 14%)
+    const eraRow = document.getElementById("eraRow");
+    if (!eraRow.classList.contains("is-empty")) {
+      const eraP = easeOutCubic(clamp01((t - 0.06) / Math.min(0.55, dur * 0.15)));
+      eraRow.style.opacity = eraP.toFixed(4);
+      eraRow.style.transform = `translate3d(0, ${((1 - eraP) * 14).toFixed(2)}px, 0)`;
+    }
+
+    // 5. Word-by-word kinetic headline entrance (6% -> 40%)
+    const wCount = headlineWords.length;
+    const hwStart = Math.min(0.18, dur * 0.06);
+    const hwEnd = Math.max(hwStart + 0.45, dur * 0.40);
+    const hwSpan = hwEnd - hwStart;
+    const wordDur = Math.max(0.28, Math.min(0.55, (hwSpan / Math.max(1, wCount)) * 1.9));
+
+    for (let i = 0; i < wCount; i++) {
+      const frac = wCount > 1 ? i / (wCount - 1) : 0;
+      const start = hwStart + frac * Math.max(0.05, hwSpan - wordDur * 0.45);
+      const wp = easeOutCubic(clamp01((t - start) / wordDur));
+      const el = headlineWords[i];
+      const dy = (1 - wp) * 22;
+      el.style.opacity = wp.toFixed(4);
+      el.style.transform = `translate3d(0, ${dy.toFixed(2)}px, 0)`;
+      el.style.filter = "none";
+    }
+
+    // 6. Gold center divider expansion (24% -> 46%)
+    const divP = easeInOutCubic(clamp01((t - dur * 0.24) / Math.max(0.32, dur * 0.20)));
+    document.getElementById("dividerEl").style.transform = `scaleX(${divP.toFixed(4)})`;
+  }
+
+  window.initMotion = initMotion;
+  window.setTime = setTime;
+
+  initMotion(window.__MOTION_DATA__ !== undefined ? window.__MOTION_DATA__ : null);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+{
+  "name": "belgesel-studyosu-workspace",
+  "private": true,
+  "version": "1.0.0",
+  "workspaces": [
+    "belgeselci"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=belgeselci",
+    "start": "npm run start --workspace=belgeselci",
+    "build": "npm run build --workspace=belgeselci",
+    "preview": "npm run preview --workspace=belgeselci",
+    "lint": "npm run lint --workspace=belgeselci",
+    "clean": "npm run clean --workspace=belgeselci"
+  }
+}
