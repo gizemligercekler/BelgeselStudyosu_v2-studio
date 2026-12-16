@@ -3604,6 +3604,27 @@ export default function App() {
           if (updatedScene.motionSpec && typeof updatedScene.motionSpec === 'object') {
             next.motionSpec = updatedScene.motionSpec as TimelineScene['motionSpec'];
           }
+          if (typeof updatedScene.cleanTitle === 'string') {
+            next.cleanTitle = updatedScene.cleanTitle;
+          }
+          if ('muteAutoSfx' in updatedScene) {
+            next.muteAutoSfx = updatedScene.muteAutoSfx === true ? true : undefined;
+          }
+          if ('sfxLocked' in updatedScene) {
+            next.sfxLocked = updatedScene.sfxLocked === true;
+          }
+          if ('customSfx' in updatedScene) {
+            next.customSfx =
+              updatedScene.customSfx && typeof updatedScene.customSfx === 'object'
+                ? (updatedScene.customSfx as TimelineScene['customSfx'])
+                : null;
+          }
+          if ('sfxVolumeDb' in updatedScene) {
+            next.sfxVolumeDb =
+              typeof updatedScene.sfxVolumeDb === 'number' && Number.isFinite(updatedScene.sfxVolumeDb)
+                ? updatedScene.sfxVolumeDb
+                : null;
+          }
           return next;
         })
       );

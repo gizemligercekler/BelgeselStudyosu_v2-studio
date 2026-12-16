@@ -17409,6 +17409,9 @@ ${isHybridMode
             if (Number.isFinite(Number(obj.emberCount))) {
               entry.emberCount = Math.max(8, Math.min(120, Math.round(Number(obj.emberCount))));
             }
+            if (obj.userManual === true) {
+              entry.userManual = true;
+            }
             cleanActors.push(entry);
             if (cleanActors.length >= 4) break;
           }
@@ -17418,11 +17421,24 @@ ${isHybridMode
             cleanEra,
             sceneTranscript,
             String(d.visualPrompt || ''),
+            String(d.imagePrompt || ''),
             String(d.title || d.headline || ''),
           ]
             .filter(Boolean)
             .join(' ');
-          const filteredActors = filterSceneActorsForContext(cleanActors, actorContextBlob);
+          const actorVisualOnlyBlob = [
+            cleanTitle,
+            String(d.visualPrompt || ''),
+            String(d.imagePrompt || ''),
+            String(d.lightingMood || d.lightingTone || ''),
+            String(d.title || d.headline || ''),
+          ]
+            .filter(Boolean)
+            .join(' ');
+          const filteredActors = filterSceneActorsForContext(cleanActors, actorContextBlob, {
+            visualContext: actorVisualOnlyBlob,
+            lightingMood: String(d.lightingMood || ''),
+          });
 
           const rawPos = String(d.badgePosition || '').trim().toLowerCase();
           const rawTone = String(d.lightingTone || '').trim().toLowerCase();
@@ -28197,11 +28213,38 @@ ZORUNLU ÇIKTI: Yalnızca geçerli JSON dizisi dön:
           !Array.isArray(timelineToSave.realSfxConfig)
         ) {
           const rsc = { ...(timelineToSave.realSfxConfig as Record<string, unknown>) };
+          const savedScenesArr = Array.isArray(timelineToSave.scenes)
+            ? (timelineToSave.scenes as Array<Record<string, unknown>>)
+            : [];
           if (Array.isArray(rsc.events)) {
             rsc.events = rsc.events
               .map((ev) => {
                 if (!ev || typeof ev !== 'object' || Array.isArray(ev)) return null;
                 const evObj = { ...(ev as Record<string, unknown>) };
+
+                // v5.0.7 Single Source of Truth Shield: drop any realSfxConfig event targeting
+                // a scene with muteAutoSfx, sfxMuted, customSfx.path, or sfxLocked!
+                const evSceneIdx = typeof evObj.sceneIndex === 'number' ? evObj.sceneIndex : -1;
+                const evOrderNum = typeof evObj.orderNumber === 'number' ? evObj.orderNumber : -1;
+                const targetSc =
+                  evSceneIdx >= 0 && evSceneIdx < savedScenesArr.length
+                    ? savedScenesArr[evSceneIdx]
+                    : evOrderNum > 0
+                      ? savedScenesArr.find((s, i) => (s?.orderNumber ?? i + 1) === evOrderNum)
+                      : undefined;
+                if (targetSc && typeof targetSc === 'object') {
+                  const cs = targetSc.customSfx as { path?: unknown } | null | undefined;
+                  const hasCustom = Boolean(cs && typeof cs.path === 'string' && cs.path.trim().length > 0);
+                  if (
+                    targetSc.muteAutoSfx === true ||
+                    targetSc.sfxMuted === true ||
+                    hasCustom ||
+                    targetSc.sfxLocked === true
+                  ) {
+                    return null;
+                  }
+                }
+
                 const rawPath = String(evObj.filePath || '').trim();
                 if (!rawPath) return null;
                 if (path.isAbsolute(rawPath) && fs.existsSync(rawPath)) {

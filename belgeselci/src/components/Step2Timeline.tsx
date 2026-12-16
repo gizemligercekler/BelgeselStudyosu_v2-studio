@@ -71,12 +71,14 @@ import {
   MOTION_THEMES,
   MotionThemeId,
   AutoSfxPlanPreviewItem,
+  RealSfxEvent,
   resolveCulturalMotif,
   resolveMotionTheme,
   SceneCustomSfxConfig,
   SceneMediaType,
   SceneMotionSpec,
   SfxEvent,
+  SfxLibraryCategoryStatus,
   SfxLibraryEntryItem,
   StockMediaCandidate,
   QualityAuditReport,
@@ -128,6 +130,7 @@ import {
   motionSceneNeedsAiBackdrop,
   SCENE_MEDIA_TYPE_META,
 } from '../utils/sceneMediaMeta';
+import { matchRealSfxForScenes } from '../utils/sfxMatcher';
 import {
   AiStudioBotImagePlatform,
   AiStudioBotJobState,
@@ -140,6 +143,7 @@ import {
   fetchAutoSfxPlanPreview,
   fetchQualityAuditState,
   fetchSfxLibraryItems,
+  fetchSfxLibraryStatus,
   fetchUserSfxDefaults,
   fillMissingAiScenesFromArchive,
   fillShortVideoMultiClips,
@@ -696,31 +700,62 @@ export const Step2Timeline: React.FC<Step2TimelineProps> = ({
   const [isLoadingSfxLibrary, setIsLoadingSfxLibrary] = useState(false);
   const sfxLibraryLoadedRef = useRef(false);
   const [autoSfxPreviewMap, setAutoSfxPreviewMap] = useState<Record<string, AutoSfxPlanPreviewItem>>({});
+  const [realSfxCategories, setRealSfxCategories] = useState<SfxLibraryCategoryStatus[]>([]);
   const [onlySfxScenes, setOnlySfxScenes] = useState(false);
   const highlightTimerRef = useRef<number | null>(null);
 
+  useEffect(() => {
+    let cancelled = false;
+    void fetchSfxLibraryStatus()
+      .then((res) => {
+        if (!cancelled && Array.isArray(res?.categories)) {
+          setRealSfxCategories(res.categories);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // v5.0.7 Single Source of Truth: live-compute the exact realSfxConfig events that Step3Export/render_v2 will mix
+  const matchedRealSfxBySceneIndex = useMemo(() => {
+    const map = new Map<number, RealSfxEvent>();
+    if (realSfxCategories.length === 0 || scenes.length === 0) return map;
+    const events = matchRealSfxForScenes(scenes, realSfxCategories);
+    for (const ev of events) {
+      if (typeof ev.sceneIndex === 'number') {
+        map.set(ev.sceneIndex, ev);
+      }
+    }
+    return map;
+  }, [scenes, realSfxCategories]);
+
   const isSfxRelatedScene = useCallback(
-    (sc: TimelineScene) => {
+    (sc: TimelineScene, sceneIdx?: number) => {
       if (sc.muteAutoSfx === true) return true;
       if (sc.customSfx && typeof sc.customSfx.path === 'string' && sc.customSfx.path.trim()) {
+        return true;
+      }
+      if (typeof sceneIdx === 'number' && matchedRealSfxBySceneIndex.has(sceneIdx)) {
         return true;
       }
       const autoMatch =
         autoSfxPreviewMap[sc.id] || autoSfxPreviewMap[`order:${sc.orderNumber}`] || null;
       return Boolean(autoMatch && autoMatch.kind !== 'none');
     },
-    [autoSfxPreviewMap]
+    [autoSfxPreviewMap, matchedRealSfxBySceneIndex]
   );
 
   const sfxRelatedScenesCount = useMemo(
-    () => scenes.filter((sc) => isSfxRelatedScene(sc)).length,
+    () => scenes.filter((sc, idx) => isSfxRelatedScene(sc, idx)).length,
     [scenes, isSfxRelatedScene]
   );
 
   const displayedSceneEntries = useMemo(() => {
     const allEntries = scenes.map((scene, idx) => ({ scene, idx }));
     if (!onlySfxScenes) return allEntries;
-    return allEntries.filter(({ scene }) => isSfxRelatedScene(scene));
+    return allEntries.filter(({ scene, idx }) => isSfxRelatedScene(scene, idx));
   }, [scenes, onlySfxScenes, isSfxRelatedScene]);
 
   const ensureSfxLibraryLoaded = useCallback(() => {
@@ -6159,7 +6194,11 @@ export const Step2Timeline: React.FC<Step2TimelineProps> = ({
                             autoSfxPreviewMap[scene.id] ||
                             autoSfxPreviewMap[`order:${scene.orderNumber}`] ||
                             null;
-                          const effSfxPath = resolveEffectiveSceneSfxPath(scene, sceneAutoMatch);
+                          const sceneMatchedRealSfx = matchedRealSfxBySceneIndex.get(idx) ?? null;
+                          const effSfxPath =
+                            resolveEffectiveSceneSfxPath(scene, sceneAutoMatch) ||
+                            sceneMatchedRealSfx?.relPath ||
+                            null;
                           const matchingCount = effSfxPath
                             ? countScenesSharingSfx(scenes, autoSfxPreviewMap, effSfxPath)
                             : 0;
@@ -6170,6 +6209,7 @@ export const Step2Timeline: React.FC<Step2TimelineProps> = ({
                             <SceneSfxPopover
                               scene={scene}
                               autoMatch={sceneAutoMatch}
+                              matchedRealSfx={sceneMatchedRealSfx}
                               libraryItems={sfxLibraryItems}
                               isLoadingLibrary={isLoadingSfxLibrary}
                               onEnsureLibraryLoaded={ensureSfxLibraryLoaded}

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { logAction } from '../utils/clientLogger';
 import {
   Download,
@@ -101,12 +101,14 @@ import {
   fetchQualityAuditState,
   fetchSfxLibraryStatus,
   FinalRenderJobStatus,
+  getSfxPreviewUrl,
   loadProjectTimeline,
   openProjectOutputFolder,
   pauseFinalProjectRender,
   renderBrandClips,
   saveBrandConfig,
   saveProjectAudio,
+  saveProjectTimeline,
   startFinalProjectRender,
   uploadBrandLogo,
   uploadBrandMusic,
@@ -773,24 +775,85 @@ export const Step3Export: React.FC<Step3ExportProps> = ({
     }
   };
 
-  const handlePreviewRealSfxEvent = (key: string, categoryId: string, fileName?: string) => {
+  const handlePreviewRealSfxEvent = (
+    key: string,
+    ev: { categoryId: string; fileName?: string; relPath?: string; previewUrl?: string }
+  ) => {
     if (realSfxAudioRef.current) {
       realSfxAudioRef.current.pause();
       realSfxAudioRef.current = null;
     }
-    if (playingRealSfxKey === key || !fileName) {
+    const fallbackRel = ev.relPath || (ev.fileName ? `${ev.categoryId}/${ev.fileName}` : '');
+    const resolvedUrl = ev.previewUrl || (fallbackRel ? getSfxPreviewUrl(fallbackRel) : '');
+    if (playingRealSfxKey === key || !resolvedUrl) {
       setPlayingRealSfxKey(null);
       return;
     }
-    const audio = new Audio(
-      `/api/sfx-library/file/${encodeURIComponent(categoryId)}/${encodeURIComponent(fileName)}`
-    );
+    const audio = new Audio(resolvedUrl);
     audio.onended = () => setPlayingRealSfxKey((p) => (p === key ? null : p));
     audio.onerror = () => setPlayingRealSfxKey((p) => (p === key ? null : p));
     realSfxAudioRef.current = audio;
     setPlayingRealSfxKey(key);
     void audio.play().catch(() => setPlayingRealSfxKey(null));
   };
+
+  // v5.0.7: Step3Export Aktif SFX çekmecesinden tek-tıkla sahneyi sustur + timeline.json'a atomik kaydet
+  const handleMuteRealSfxScene = useCallback(
+    async (sceneIndex: number, orderNumber?: number) => {
+      if (realSfxAudioRef.current) {
+        realSfxAudioRef.current.pause();
+        realSfxAudioRef.current = null;
+        setPlayingRealSfxKey(null);
+      }
+      onSceneUpdated?.(sceneIndex, {
+        muteAutoSfx: true,
+        sfxLocked: true,
+        customSfx: null,
+      });
+
+      const slug = projectSlug.trim();
+      if (!slug) return;
+      try {
+        const loaded = await loadProjectTimeline(slug);
+        const doc = (loaded?.timeline && typeof loaded.timeline === 'object'
+          ? { ...(loaded.timeline as Record<string, unknown>) }
+          : null) as Record<string, unknown> | null;
+        if (!doc || !Array.isArray(doc.scenes)) return;
+        const nextScenes = (doc.scenes as Array<Record<string, unknown>>).map((sc, idx) => {
+          const matchesTarget =
+            idx === sceneIndex ||
+            (typeof orderNumber === 'number' && sc?.orderNumber === orderNumber);
+          if (!matchesTarget) return sc;
+          return {
+            ...sc,
+            muteAutoSfx: true,
+            sfxLocked: true,
+            customSfx: null,
+          };
+        });
+        doc.scenes = nextScenes;
+        if (doc.realSfxConfig && typeof doc.realSfxConfig === 'object') {
+          const rsc = { ...(doc.realSfxConfig as Record<string, unknown>) };
+          if (Array.isArray(rsc.events)) {
+            rsc.events = rsc.events.filter((item) => {
+              if (!item || typeof item !== 'object') return false;
+              const obj = item as Record<string, unknown>;
+              if (obj.sceneIndex === sceneIndex) return false;
+              if (typeof orderNumber === 'number' && obj.orderNumber === orderNumber) return false;
+              return true;
+            });
+          }
+          doc.realSfxConfig = rsc;
+        }
+        await saveProjectTimeline(slug, {
+          timeline: doc as unknown as Parameters<typeof saveProjectTimeline>[1]['timeline'],
+        });
+      } catch {
+        // State is already updated in memory; silent fallback
+      }
+    },
+    [onSceneUpdated, projectSlug]
+  );
 
   useEffect(() => {
     if (projectSlug) {
@@ -4151,9 +4214,11 @@ export const Step3Export: React.FC<Step3ExportProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowRealSfxDetails((v) => !v)}
-                  className="rounded-md border border-white/[0.1] bg-[#131924] px-2 py-1 text-[11px] text-[#CBD5E1] hover:border-amber-400/50"
+                  className="cursor-pointer rounded-md border border-white/[0.12] bg-[#131924] px-2.5 py-1 text-[11px] font-medium text-[#E2E8F0] transition-all hover:border-amber-400/50 hover:bg-[#192231] hover:text-[#FDE68A] active:scale-[0.98]"
                 >
-                  {showRealSfxDetails ? 'Gizle' : `Detay (${matchedRealSfxEvents.length})`}
+                  {showRealSfxDetails
+                    ? '🎛️ Listeyi Gizle'
+                    : `🎛️ Aktif SFX'leri Gör (${matchedRealSfxEvents.length} sahne)`}
                 </button>
               )}
               <button
@@ -4207,7 +4272,7 @@ export const Step3Export: React.FC<Step3ExportProps> = ({
                   type="button"
                   disabled={isRefreshingRealSfx}
                   onClick={() => void handleRefreshAndAutoPlaceRealSfx()}
-                  className="flex items-center gap-1 rounded border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-100 hover:bg-emerald-500/25 disabled:opacity-50"
+                  className="flex cursor-pointer items-center gap-1 rounded border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-100 transition-all hover:bg-emerald-500/25 active:scale-[0.98] disabled:opacity-50"
                 >
                   {isRefreshingRealSfx ? (
                     <Loader2 className="h-3 w-3 animate-spin" />
@@ -4218,51 +4283,77 @@ export const Step3Export: React.FC<Step3ExportProps> = ({
                 </button>
               </div>
 
-              {matchedRealSfxEvents.length > 0 && (
-                <div className="max-h-52 space-y-1.5 overflow-y-auto rounded-md border border-white/[0.08] bg-[#131924]/70 p-2">
+              {matchedRealSfxEvents.length > 0 ? (
+                <div className="max-h-60 space-y-1.5 overflow-y-auto rounded-md border border-white/[0.08] bg-[#131924]/70 p-2">
                   {matchedRealSfxEvents.map((ev, idx) => {
                     const key = `${ev.sceneIndex}-${ev.categoryId}-${idx}`;
                     const isPlaying = playingRealSfxKey === key;
+                    const targetScene = scenes[ev.sceneIndex];
+                    const sceneOrder = ev.orderNumber ?? targetScene?.orderNumber ?? ev.sceneIndex + 1;
+                    const sceneTitle =
+                      targetScene?.cleanTitle || `Sahne #${sceneOrder}`;
                     return (
                       <div
                         key={key}
                         className="flex flex-wrap items-center justify-between gap-2 rounded border border-white/[0.07] bg-[#0B0F17] px-2.5 py-1.5 text-xs"
                       >
-                        <div className="flex min-w-0 flex-1 items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handlePreviewRealSfxEvent(key, ev.categoryId, ev.fileName)
-                            }
-                            className={`flex h-6 w-6 shrink-0 items-center justify-center rounded border ${
-                              isPlaying
-                                ? 'border-amber-400/70 bg-amber-500/20 text-amber-200'
-                                : 'border-white/[0.1] bg-[#131924] text-[#CBD5E1]'
-                            }`}
+                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+                          <span className="shrink-0 font-mono text-[11px] font-semibold tabular-nums text-[#D99B26]">
+                            #{sceneOrder} · {formatMMSS(ev.startSec)}
+                          </span>
+                          <span
+                            className="max-w-[180px] truncate text-[11px] font-medium text-[#E2E8F0]"
+                            title={sceneTitle}
                           >
-                            {isPlaying ? (
-                              <Square className="h-2.5 w-2.5 fill-current" />
-                            ) : (
-                              <Play className="h-2.5 w-2.5 fill-current" />
-                            )}
-                          </button>
-                          <span className="shrink-0 font-mono text-[11px] tabular-nums text-[#D99B26]">
-                            S{ev.orderNumber ?? ev.sceneIndex + 1} · {formatMMSS(ev.startSec)}
+                            {sceneTitle}
                           </span>
-                          <span className="shrink-0 rounded border border-amber-400/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">
-                            {ev.categoryLabelTr || ev.categoryId}
+                          <span className="shrink-0 rounded border border-amber-400/30 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-200">
+                            {ev.fileName || ev.categoryId}
                           </span>
-                          <span className="truncate text-[11px] text-[#94A3B8]" title={ev.reasonTr}>
+                          <span className="min-w-0 truncate text-[10.5px] text-[#94A3B8]" title={ev.reasonTr}>
                             {ev.reasonTr}
                           </span>
                         </div>
-                        <span className="shrink-0 font-mono text-[10.5px] text-[#94A3B8]">
-                          {ev.durationSec.toFixed(1)}s
-                        </span>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handlePreviewRealSfxEvent(key, ev)}
+                            title={isPlaying ? 'Durdur' : `${ev.fileName || ev.categoryId} önizle`}
+                            className={`inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-medium transition-all active:scale-[0.98] ${
+                              isPlaying
+                                ? 'border-amber-400/70 bg-amber-500/20 text-amber-100'
+                                : 'border-white/[0.12] bg-[#131924] text-[#CBD5E1] hover:border-amber-400/50 hover:text-[#FDE68A]'
+                            }`}
+                          >
+                            {isPlaying ? (
+                              <>
+                                <Square className="h-2.5 w-2.5 fill-current" />
+                                <span>Dur</span>
+                              </>
+                            ) : (
+                              <>
+                                <Play className="h-2.5 w-2.5 fill-current" />
+                                <span>Dinle</span>
+                              </>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleMuteRealSfxScene(ev.sceneIndex, sceneOrder)}
+                            title={`Sahne #${sceneOrder} için otomatik SFX'i sustur ve kilitle`}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-rose-400/35 bg-rose-500/10 px-2 py-0.5 text-[10.5px] font-medium text-rose-200 transition-all hover:border-rose-400/60 hover:bg-rose-500/20 hover:text-rose-100 active:scale-[0.98]"
+                          >
+                            <span>🔇 Sustur</span>
+                          </button>
+                        </div>
                       </div>
                     );
                   })}
                 </div>
+              ) : (
+                <p className="rounded-md border border-white/[0.06] bg-[#0B0F17]/70 px-3 py-2 text-[11px] text-[#94A3B8]">
+                  Aktif otomatik gerçek SFX bulunmuyor (susturulmuş veya özel SFX atanmış sahneler listeden çıkarılır).
+                </p>
               )}
             </div>
           )}

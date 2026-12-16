@@ -10759,6 +10759,49 @@ def build_sfx_mux_command(
     return cmd
 
 
+def should_skip_real_sfx_event_for_scene(ev: dict, scenes: list) -> tuple[bool, str]:
+    """v5.0.7 Çift Emniyetli Susturma Kalkanı:
+    realSfxConfig.events içindeki bir olayın hedef sahnesi (`sceneIndex` veya `orderNumber`)
+    `muteAutoSfx: true`, `sfxMuted: true`, özel `customSfx.path` veya `sfxLocked: true`
+    taşıyorsa bu olay render sırasında ASLA mikslenmez (eski timeline.json'lar dahil).
+    """
+    if not isinstance(ev, dict) or not isinstance(scenes, list) or not scenes:
+        return False, ""
+
+    target_scene = None
+    raw_idx = ev.get("sceneIndex")
+    if isinstance(raw_idx, int) and not isinstance(raw_idx, bool) and 0 <= raw_idx < len(scenes):
+        cand = scenes[raw_idx]
+        if isinstance(cand, dict):
+            target_scene = cand
+
+    if target_scene is None:
+        raw_order = ev.get("orderNumber")
+        if isinstance(raw_order, int) and not isinstance(raw_order, bool):
+            for idx_s, sc in enumerate(scenes):
+                if not isinstance(sc, dict):
+                    continue
+                sc_order = sc.get("orderNumber")
+                if sc_order == raw_order or (sc_order is None and (idx_s + 1) == raw_order):
+                    target_scene = sc
+                    break
+
+    if target_scene is None:
+        return False, ""
+
+    if target_scene.get("muteAutoSfx") is True or target_scene.get("sfxMuted") is True:
+        return True, "muteAutoSfx=true"
+
+    custom_sfx = target_scene.get("customSfx")
+    if isinstance(custom_sfx, dict) and str(custom_sfx.get("path") or "").strip():
+        return True, "customSfx.path tanimli"
+
+    if target_scene.get("sfxLocked") is True:
+        return True, "sfxLocked=true"
+
+    return False, ""
+
+
 def main() -> None:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -10995,6 +11038,14 @@ def _run_render_main(args: argparse.Namespace) -> None:
         raw_real_events = real_sfx_cfg.get("events") if isinstance(real_sfx_cfg.get("events"), list) else []
         for idx_r, ev in enumerate(raw_real_events):
             if not isinstance(ev, dict):
+                continue
+            skip_rsfx, skip_reason = should_skip_real_sfx_event_for_scene(ev, scenes)
+            if skip_rsfx:
+                print(
+                    f"[INFO] Gercek SFX #{idx_r + 1} (sahne={ev.get('orderNumber', ev.get('sceneIndex'))}) "
+                    f"susturma/kilit kalkani ile atlandi ({skip_reason}).",
+                    flush=True,
+                )
                 continue
             raw_fp = str(ev.get("filePath") or "").strip()
             if not raw_fp:
