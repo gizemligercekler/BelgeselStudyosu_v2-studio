@@ -28,6 +28,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any, Callable
+import json
 import math
 import re
 
@@ -319,6 +320,8 @@ def plan_micro_sfx_events(
     level_db: float = MICRO_SFX_DEFAULT_DB,
     occupied_global_times: list[float] | None = None,
     probe_duration_fn: Callable[[Path], float] | None = None,
+    sfx_root: Path | str | None = None,
+    user_sfx_defaults: dict[str, float] | None = None,
 ) -> list[dict[str, Any]]:
     """
     Plans deterministic, 0.0000s-drift, ear-friendly Micro-SFX events across the
@@ -330,6 +333,11 @@ def plan_micro_sfx_events(
 
     eff_cooldown = max(0.0, float(cooldown_sec))
     eff_db = max(-30.0, min(-12.0, float(level_db)))
+    resolved_user_defaults = (
+        dict(user_sfx_defaults)
+        if user_sfx_defaults is not None
+        else (load_user_sfx_defaults(sfx_root) if sfx_root is not None else {})
+    )
     raw_candidates: list[dict[str, Any]] = []
 
     # 1. `reveal` — after_hook intro entrance
@@ -490,6 +498,8 @@ def plan_micro_sfx_events(
 
         fade_in = min(MICRO_SFX_FADE_IN_SEC, clip_dur * 0.25)
         fade_out = min(MICRO_SFX_FADE_OUT_SEC, clip_dur * 0.45)
+        user_def_db = resolve_user_sfx_default_db(resolved_user_defaults, fpath, sfx_root)
+        final_micro_db = user_def_db if user_def_db is not None else eff_db
 
         planned.append({
             "path": fpath,
@@ -502,7 +512,7 @@ def plan_micro_sfx_events(
             "probedDurationSec": round(probed_dur, 4),
             "fadeInSec": round(fade_in, 4),
             "fadeOutSec": round(fade_out, 4),
-            "effectiveDb": round(eff_db, 2),
+            "effectiveDb": round(final_micro_db, 2),
         })
         last_micro_t = g_t
 
@@ -539,6 +549,102 @@ EVENT_SFX_DEFAULT_DB: float = -27.0
 EVENT_SFX_FADE_IN_SEC: float = 0.25
 EVENT_SFX_FADE_OUT_SEC: float = 0.65
 EVENT_SFX_MAX_DURATION_SEC: float = 5.5
+
+# v5.0.0 — Cinematic J/L-Cut Smooth Fade Envelope (0.4s–0.8s) for ambient/nature SFX clips
+# Prevents knife-edge abrupt cuts at scene boundaries for rain, wind, fire, ocean/sea, and thunder.
+AMBIENT_JL_CUT_CONCEPTS: frozenset[str] = frozenset({
+    "rain", "wind", "fire", "sea", "ocean", "thunder",
+})
+AMBIENT_JL_CUT_FADE_MIN_SEC: float = 0.40
+AMBIENT_JL_CUT_FADE_MAX_SEC: float = 0.80
+AMBIENT_JL_CUT_FADE_IN_SEC: float = 0.50
+AMBIENT_JL_CUT_FADE_OUT_SEC: float = 0.70
+
+_AMBIENT_JL_CUT_NAME_RE = re.compile(
+    r"(?:rain|yagmur|saganak|downpour|drizzle|"
+    r"wind|ruzgar|sandstorm|gale|blizzard|"
+    r"fire|flame|torch|ember|campfire|bonfire|ates|alev|mesale|"
+    r"ocean|sea|waves?|surf|waterfall|river|deniz|okyanus|dalga|"
+    r"thunder|lightning|storm|simsek|yildirim|gok\s*gurultu)"
+)
+
+
+def is_ambient_jl_cut_sfx(
+    *,
+    concept: str | None = None,
+    file_name: str | None = None,
+    file_path: Path | str | None = None,
+) -> bool:
+    """Returns True if an SFX clip belongs to ambient/nature categories requiring 0.4s–0.8s J/L-Cut fades."""
+    c_norm = _fold_ascii_lower(str(concept or ""))
+    if c_norm in AMBIENT_JL_CUT_CONCEPTS:
+        return True
+    name_hay = _fold_ascii_lower(
+        " ".join(
+            part
+            for part in (
+                str(concept or ""),
+                str(file_name or ""),
+                Path(file_path).as_posix() if file_path else "",
+            )
+            if part
+        )
+    )
+    return bool(name_hay and _AMBIENT_JL_CUT_NAME_RE.search(name_hay))
+
+
+def compute_jl_cut_sfx_envelope(
+    clip_dur: float,
+    *,
+    concept: str | None = None,
+    file_name: str | None = None,
+    file_path: Path | str | None = None,
+    requested_fade_in: float | None = None,
+    requested_fade_out: float | None = None,
+) -> tuple[float, float]:
+    """
+    v5.0.0: Guarantees cinematic J/L-Cut fade-in / fade-out envelopes (0.4s–0.8s)
+    for ambient/nature SFX clips (`rain`, `wind`, `fire`, `ocean`/`sea`, `thunder`)
+    so they never cut abruptly at scene boundaries.
+    """
+    dur = max(0.25, float(clip_dur))
+    if is_ambient_jl_cut_sfx(concept=concept, file_name=file_name, file_path=file_path):
+        raw_in = (
+            float(requested_fade_in)
+            if requested_fade_in is not None and math.isfinite(float(requested_fade_in))
+            else AMBIENT_JL_CUT_FADE_IN_SEC
+        )
+        raw_out = (
+            float(requested_fade_out)
+            if requested_fade_out is not None and math.isfinite(float(requested_fade_out))
+            else AMBIENT_JL_CUT_FADE_OUT_SEC
+        )
+        target_in = max(AMBIENT_JL_CUT_FADE_MIN_SEC, min(AMBIENT_JL_CUT_FADE_MAX_SEC, raw_in))
+        target_out = max(AMBIENT_JL_CUT_FADE_MIN_SEC, min(AMBIENT_JL_CUT_FADE_MAX_SEC, raw_out))
+        # Ensure fade_in + fade_out never exceeds 85% of very short clips
+        if dur < (target_in + target_out) / 0.85:
+            scale = (dur * 0.85) / (target_in + target_out)
+            fade_in = max(0.05, round(target_in * scale, 4))
+            fade_out = max(0.08, round(target_out * scale, 4))
+        else:
+            fade_in = round(target_in, 4)
+            fade_out = round(target_out, 4)
+        return (fade_in, fade_out)
+
+    # Standard non-ambient event/custom SFX envelope
+    base_in = (
+        float(requested_fade_in)
+        if requested_fade_in is not None and math.isfinite(float(requested_fade_in))
+        else EVENT_SFX_FADE_IN_SEC
+    )
+    base_out = (
+        float(requested_fade_out)
+        if requested_fade_out is not None and math.isfinite(float(requested_fade_out))
+        else EVENT_SFX_FADE_OUT_SEC
+    )
+    fade_in = round(max(0.02, min(base_in, dur * 0.25)), 4)
+    fade_out = round(max(0.05, min(base_out, dur * 0.40)), 4)
+    return (fade_in, fade_out)
 
 # Curated universal cultural & nature event catalog (file-stem aliases -> concrete TR/EN text cues)
 EVENT_SFX_CATALOG: tuple[dict[str, Any], ...] = (
@@ -1335,6 +1441,8 @@ def plan_event_sfx_events(
     level_db: float = EVENT_SFX_DEFAULT_DB,
     overridden_scene_indices: set[int] | None = None,
     probe_duration_fn: Callable[[Path], float] | None = None,
+    sfx_root: Path | str | None = None,
+    user_sfx_defaults: dict[str, float] | None = None,
 ) -> list[dict[str, Any]]:
     """
     Plans deterministic, 0.0000s-drift cultural & nature Event SFX from `sfx-library/events/`.
@@ -1353,6 +1461,11 @@ def plan_event_sfx_events(
 
     eff_cooldown = max(0.0, float(cooldown_sec))
     eff_db = max(-30.0, min(-18.0, float(level_db)))
+    resolved_user_defaults = (
+        dict(user_sfx_defaults)
+        if user_sfx_defaults is not None
+        else (load_user_sfx_defaults(sfx_root) if sfx_root is not None else {})
+    )
     overridden_set = set(overridden_scene_indices or ())
     duration_cache: dict[Path, float] = {}
     planned: list[dict[str, Any]] = []
@@ -1492,10 +1605,20 @@ def plan_event_sfx_events(
             max_clip = min(max_clip, remaining)
 
         clip_dur = max(0.3, max_clip)
-        fade_in = min(EVENT_SFX_FADE_IN_SEC, clip_dur * 0.25)
-        fade_out = min(EVENT_SFX_FADE_OUT_SEC, clip_dur * 0.40)
+        fade_in, fade_out = compute_jl_cut_sfx_envelope(
+            clip_dur,
+            concept=str(chosen_entry["concept"]),
+            file_name=fpath.name,
+            file_path=fpath,
+        )
         scene_override_db = extract_scene_sfx_volume_db(sc)
-        scene_eff_db = scene_override_db if scene_override_db is not None else eff_db
+        user_default_db = resolve_user_sfx_default_db(resolved_user_defaults, fpath, sfx_root)
+        if scene_override_db is not None:
+            scene_eff_db = scene_override_db
+        elif user_default_db is not None:
+            scene_eff_db = user_default_db
+        else:
+            scene_eff_db = eff_db
 
         planned.append({
             "path": fpath,
@@ -1546,6 +1669,100 @@ CUSTOM_SFX_EXTENSIONS: frozenset[str] = frozenset({
 CUSTOM_SFX_DEFAULT_DB: float = -18.0
 CUSTOM_SFX_MIN_DB: float = -30.0
 CUSTOM_SFX_MAX_DB: float = -4.0
+USER_SFX_DEFAULTS_FILENAME: str = "user_sfx_defaults.json"
+
+
+def _normalize_user_sfx_key(raw_key: str) -> str | None:
+    if not isinstance(raw_key, str):
+        return None
+    s = raw_key.strip().replace("\\", "/").lstrip("/")
+    if not s or "\x00" in s or len(s) > 512:
+        return None
+    if re.match(r"^[a-zA-Z]:", s) or re.match(r"^https?:", s, re.IGNORECASE):
+        return None
+    parts = [p for p in s.split("/") if p]
+    if not parts or any(p in (".", "..") or p.startswith(".") for p in parts):
+        return None
+    if Path(parts[-1]).suffix.lower() not in CUSTOM_SFX_EXTENSIONS:
+        return None
+    return "/".join(parts)
+
+
+def load_user_sfx_defaults(sfx_root: Path | str | None) -> dict[str, float]:
+    """
+    v5.0.1: Loads persistent user per-SFX default dB levels from `<sfx_root>/user_sfx_defaults.json`.
+    Strict path-key validation & [-30.0, -4.0] clamping. Returns `{}` safely if absent/invalid.
+    """
+    if not sfx_root:
+        return {}
+    cfg_path = Path(sfx_root) / USER_SFX_DEFAULTS_FILENAME
+    if not cfg_path.is_file():
+        return {}
+    try:
+        raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, float] = {}
+    for k, v in raw.items():
+        norm_k = _normalize_user_sfx_key(str(k))
+        if not norm_k or isinstance(v, bool):
+            continue
+        try:
+            db = float(v)
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(db):
+            continue
+        clamped = round(max(CUSTOM_SFX_MIN_DB, min(CUSTOM_SFX_MAX_DB, db)), 2)
+        out[norm_k] = clamped
+        out[norm_k.lower()] = clamped
+    return out
+
+
+def resolve_user_sfx_default_db(
+    user_defaults: dict[str, float] | None,
+    fpath: Path | str | None,
+    sfx_root: Path | str | None = None,
+) -> float | None:
+    """
+    Looks up a persistent user dB preference for `fpath` by relative path inside `sfx_root`
+    (preferred) or basename fallback. Returns clamped float dB or None.
+    """
+    if not user_defaults or not fpath:
+        return None
+    p = Path(fpath)
+    candidates: list[str] = []
+    if sfx_root:
+        try:
+            rel = p.resolve().relative_to(Path(sfx_root).resolve()).as_posix()
+            candidates.append(rel)
+            candidates.append(rel.lower())
+        except Exception:
+            pass
+    raw_posix = p.as_posix().lstrip("/")
+    if raw_posix:
+        candidates.append(raw_posix)
+        candidates.append(raw_posix.lower())
+    if p.name:
+        candidates.append(p.name)
+        candidates.append(p.name.lower())
+
+    # Exact relative/path match first
+    for cand in candidates:
+        if cand in user_defaults:
+            val = user_defaults[cand]
+            if isinstance(val, (int, float)) and math.isfinite(float(val)):
+                return round(max(CUSTOM_SFX_MIN_DB, min(CUSTOM_SFX_MAX_DB, float(val))), 2)
+
+    # Basename match across relative-path keys (e.g. saved 'events/thunder.mp3' matched against 'thunder.mp3')
+    target_base = p.name.lower()
+    if target_base:
+        for k, val in user_defaults.items():
+            if Path(k).name.lower() == target_base and isinstance(val, (int, float)) and math.isfinite(float(val)):
+                return round(max(CUSTOM_SFX_MIN_DB, min(CUSTOM_SFX_MAX_DB, float(val))), 2)
+    return None
 
 
 def is_scene_auto_sfx_muted(scene: dict[str, Any] | None) -> bool:
@@ -1661,6 +1878,7 @@ def plan_scene_custom_sfx_events(
     default_db: float = CUSTOM_SFX_DEFAULT_DB,
     probe_duration_fn: Callable[[Path], float] | None = None,
     probe_has_audio_fn: Callable[[Path], bool] | None = None,
+    user_sfx_defaults: dict[str, float] | None = None,
 ) -> tuple[list[dict[str, Any]], set[int]]:
     """
     Plans per-scene `customSfx` overrides strictly confined to `sfx-library/`.
@@ -1675,6 +1893,11 @@ def plan_scene_custom_sfx_events(
     planned: list[dict[str, Any]] = []
     overridden: set[int] = set()
     duration_cache: dict[Path, float] = {}
+    resolved_user_defaults = (
+        dict(user_sfx_defaults)
+        if user_sfx_defaults is not None
+        else load_user_sfx_defaults(sfx_root)
+    )
     cur_orig = 0.0
 
     for idx, sc in enumerate(scenes):
@@ -1735,12 +1958,17 @@ def plan_scene_custom_sfx_events(
             max_clip = min(max_clip, remaining)
 
         clip_dur = max(0.25, max_clip)
-        fade_in = min(EVENT_SFX_FADE_IN_SEC, clip_dur * 0.25)
-        fade_out = min(EVENT_SFX_FADE_OUT_SEC, clip_dur * 0.40)
+        fade_in, fade_out = compute_jl_cut_sfx_envelope(
+            clip_dur,
+            file_name=resolved_path.name,
+            file_path=resolved_path,
+        )
 
         raw_db = custom_cfg.get("volumeDb")
         if raw_db is None:
             raw_db = extract_scene_sfx_volume_db(sc)
+        if raw_db is None:
+            raw_db = resolve_user_sfx_default_db(resolved_user_defaults, resolved_path, sfx_root)
         try:
             eff_db = float(raw_db) if raw_db is not None else float(default_db)
             if not math.isfinite(eff_db):

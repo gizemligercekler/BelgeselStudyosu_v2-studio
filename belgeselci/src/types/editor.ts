@@ -1,10 +1,21 @@
-import type { MotionThemeId, MotionThemePalette } from '../../server/motionThemes';
-export type { MotionThemeId, MotionThemePalette };
+import type {
+  CulturalMotifId,
+  CulturalMotifMeta,
+  MotionThemeId,
+  MotionThemePalette,
+} from '../../server/motionThemes';
+export type { CulturalMotifId, CulturalMotifMeta, MotionThemeId, MotionThemePalette };
 export {
+  CULTURAL_MOTIFS,
+  CULTURAL_MOTIF_IDS,
+  DEFAULT_CULTURAL_MOTIF_ID,
   DEFAULT_MOTION_THEME_ID,
   MOTION_THEMES,
   MOTION_THEME_IDS,
+  isValidCulturalMotifId,
   isValidMotionThemeId,
+  normalizeCulturalMotifOrUndefined,
+  resolveCulturalMotif,
   resolveMotionTheme,
   suggestMotionThemeForProject,
 } from '../../server/motionThemes';
@@ -281,6 +292,8 @@ export interface BrandPackagingConfig {
   motionThemeId?: MotionThemeId;
   /** v4.9.9: Proje bazlı 6 sinematik color grading teması (varsayılan: 'neutral', proje-izole brand_config.json) */
   visualMoodPreset?: VisualMoodPreset;
+  /** v5.0.1: Proje bazlı kültürel mimari motif ('classic' | 'mesopotamian' | 'islamic_arabesque' | 'levant_hebraic') */
+  culturalMotif?: CulturalMotifId;
 }
 
 export const DEFAULT_BRAND_PACKAGING: BrandPackagingConfig = {
@@ -687,6 +700,8 @@ export interface TimelineScene {
   existsOnDisk?: boolean;
   /** v4.7.7: true ise bu sahnede otomatik Event-SFX / Micro-SFX çalınmaz */
   muteAutoSfx?: boolean;
+  /** v5.0.0: true ise kullanıcı SFX'i elle belirledi/susturdu; oto-SFX ve oto-iyileştirme bu sahneyi asla ezmez */
+  sfxLocked?: boolean;
   /** v4.7.7: sfx-library/ içi göreli yol ile sahneye özel gerçek SFX ataması */
   customSfx?: SceneCustomSfxConfig | null;
   /** v4.8.1: Sahne SFX ses seviyesi (-30..-4 dB; hem customSfx hem otomatik Event-SFX için) */
@@ -720,6 +735,7 @@ export interface AutoSfxPlanPreviewItem {
   relPath?: string;
   fileName?: string;
   matchedTerm?: string;
+  defaultVolumeDb?: number;
   blockedByDepictionShield?: boolean;
   blockedReason?: string;
 }
@@ -849,6 +865,7 @@ export interface PersistedSession {
   sfxTrack?: SfxEvent[];
   motionThemeId?: MotionThemeId;
   visualMoodPreset?: VisualMoodPreset;
+  culturalMotif?: CulturalMotifId;
   settings: EditorSettings;
 }
 
@@ -1032,13 +1049,54 @@ export interface ProductionAuditSummary {
 export interface SafeAutoFixBatchSnapshot {
   sceneIndex: number;
   orderNumber: number;
-  fixKind: 'html' | 'media';
+  fixKind: 'html' | 'media' | 'sfx' | 'chapter_cut';
   previousHtml?: string;
   previousCustomHtmlPath?: string | null;
   previousInlineHtml?: string | null;
   previousRenderedPath?: string | null;
   previousMedia?: QaSceneMediaSnapshot;
+  previousSfx?: {
+    customSfx?: {
+      path?: string;
+      label?: string;
+      volumeDb?: number;
+    } | null;
+    muteAutoSfx?: boolean;
+    sfx?: string;
+    sfxLocked?: boolean;
+  };
+  previousChapterCut?: {
+    prevSceneIndex?: number;
+    prevEndSec?: number;
+    prevDurationSec?: number;
+    prevRenderDurationSec?: number;
+    targetStartSec: number;
+    targetDurationSec: number;
+    targetRenderDurationSec?: number;
+    chapterIndex?: number;
+    prevChapterStartSec?: number;
+  };
   appliedDescriptionTr: string;
+}
+
+export interface ZeroClickAutoHealItem {
+  sceneIndex: number;
+  orderNumber: number;
+  kind: 'html' | 'sfx' | 'chapter_cut';
+  detailTr: string;
+}
+
+export interface ZeroClickAutoHealSummary {
+  batchId: string;
+  healedCount: number;
+  htmlCount: number;
+  sfxCount: number;
+  chapterCutCount: number;
+  skippedLockedSfxCount: number;
+  items: ZeroClickAutoHealItem[];
+  previousSnapshots: SafeAutoFixBatchSnapshot[];
+  summaryTr: string;
+  reverted?: boolean;
 }
 
 export interface QaAutoFixSafeResponse {
@@ -1049,7 +1107,7 @@ export interface QaAutoFixSafeResponse {
   fixedScenes: Array<{
     sceneIndex: number;
     orderNumber: number;
-    fixKind: 'html' | 'media';
+    fixKind: 'html' | 'media' | 'sfx' | 'chapter_cut';
     category: string;
     confidence?: number;
     detailTr: string;
@@ -1086,6 +1144,10 @@ export interface QualityAuditReport {
   skippedScenes: QualityAuditSkippedScene[];
   issues: QualityAuditIssue[];
   productionAudit?: ProductionAuditSummary;
+  /** v5.0.0: Sıfır-tık güvenli otomatik iyileştirme özeti + tek-tık geri alma anlık görüntüleri */
+  autoHeal?: ZeroClickAutoHealSummary;
+  /** v5.0.0: Sıfır-gürültü filtresiyle bastırılan kozmetik/otomatik çözülmüş madde sayısı */
+  noiseSuppressedCount?: number;
   partial?: boolean;
   stoppedReason?: string;
   errorCode?: string;

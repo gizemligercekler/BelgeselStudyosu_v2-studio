@@ -15,6 +15,11 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import {
+  CULTURAL_MOTIFS,
+  CULTURAL_MOTIF_IDS,
+  DEFAULT_CULTURAL_MOTIF_ID,
+  resolveCulturalMotif,
+  type CulturalMotifId,
   EditorSettings,
   TimingPlanEntry,
   TranscriptSegment,
@@ -71,6 +76,8 @@ interface Step1UploadProps {
   onOpenScriptArchitect?: () => void;
   visualMoodPreset?: VisualMoodPreset;
   onChangeVisualMoodPreset?: (next: VisualMoodPreset) => void;
+  culturalMotif?: CulturalMotifId;
+  onChangeCulturalMotif?: (next: CulturalMotifId) => void;
 }
 
 export const Step1Upload: React.FC<Step1UploadProps> = ({
@@ -110,6 +117,8 @@ export const Step1Upload: React.FC<Step1UploadProps> = ({
   onOpenScriptArchitect,
   visualMoodPreset = DEFAULT_VISUAL_MOOD_PRESET,
   onChangeVisualMoodPreset,
+  culturalMotif = DEFAULT_CULTURAL_MOTIF_ID,
+  onChangeCulturalMotif,
 }) => {
   const audioInputRef = useRef<HTMLInputElement>(null);
   const srtInputRef = useRef<HTMLInputElement>(null);
@@ -210,6 +219,29 @@ export const Step1Upload: React.FC<Step1UploadProps> = ({
                   {VISUAL_MOOD_PRESET_IDS.map((id) => (
                     <option key={id} value={id} className="bg-[#0F1522] text-[#F1F5F9]">
                       {VISUAL_MOOD_PRESETS[id].labelTr}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            );
+          })()}
+          {!isProcessing && onChangeCulturalMotif && (() => {
+            const safeMotif = resolveCulturalMotif(culturalMotif);
+            return (
+              <label
+                title={`Proje Kültürel Mimari Motifi: ${safeMotif.nameTr} — ${safeMotif.hintTr}`}
+                className="flex shrink-0 items-center gap-1.5 rounded-full border border-white/[0.12] bg-[#0B0F17] px-2.5 py-1.5 text-xs text-[#CBD5E1] transition-colors hover:border-white/[0.24]"
+              >
+                <span aria-hidden="true">🏛️</span>
+                <select
+                  aria-label="Proje Kültürel Mimari Motifi"
+                  value={safeMotif.id}
+                  onChange={(e) => onChangeCulturalMotif(e.target.value as CulturalMotifId)}
+                  className="cursor-pointer bg-transparent text-xs font-medium text-[#E2E8F0] focus:outline-none"
+                >
+                  {CULTURAL_MOTIF_IDS.map((id) => (
+                    <option key={id} value={id} className="bg-[#0F1522] text-[#F1F5F9]">
+                      {CULTURAL_MOTIFS[id].nameTr}
                     </option>
                   ))}
                 </select>
@@ -318,8 +350,8 @@ export const Step1Upload: React.FC<Step1UploadProps> = ({
                   </p>
                 )}
               </div>
-              <div className="flex items-center justify-center gap-3 pt-1">
-                <span className="text-xs text-[#94A3B8] underline decoration-white/20 underline-offset-4 group-hover:text-[#F1F5F9]">
+              <div className="flex items-center justify-center gap-2 pt-1">
+                <span className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-white/[0.14] bg-white/[0.06] px-2.5 py-1 text-xs font-medium text-[#E2E8F0] transition-all group-hover:border-white/25 group-hover:bg-white/[0.12]">
                   Dosyayı Değiştir
                 </span>
                 <button
@@ -328,7 +360,7 @@ export const Step1Upload: React.FC<Step1UploadProps> = ({
                     e.stopPropagation();
                     onClearAudio();
                   }}
-                  className="text-xs text-[#64748B] hover:text-rose-400"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-white/[0.14] bg-white/[0.06] px-2.5 py-1 text-xs font-medium text-[#CBD5E1] transition-all hover:border-rose-400/45 hover:bg-rose-500/15 hover:text-rose-200 active:scale-[0.98]"
                 >
                   Kaldır
                 </button>
@@ -447,7 +479,7 @@ export const Step1Upload: React.FC<Step1UploadProps> = ({
                     type="button"
                     onClick={onClearSrt}
                     title="SRT dosyasını kaldır"
-                    className="rounded p-1 text-[#64748B] hover:bg-white/[0.05] hover:text-rose-400"
+                    className="inline-flex cursor-pointer items-center justify-center rounded-md border border-white/[0.14] bg-white/[0.06] p-1 text-[#94A3B8] transition-all hover:border-rose-400/45 hover:bg-rose-500/15 hover:text-rose-300 active:scale-[0.98]"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -484,7 +516,7 @@ export const Step1Upload: React.FC<Step1UploadProps> = ({
                     type="button"
                     onClick={onClearTimingPlan}
                     title="Süre planı (.txt) dosyasını kaldır"
-                    className="rounded p-1 text-[#64748B] hover:bg-white/[0.05] hover:text-rose-400"
+                    className="inline-flex cursor-pointer items-center justify-center rounded-md border border-white/[0.14] bg-white/[0.06] p-1 text-[#94A3B8] transition-all hover:border-rose-400/45 hover:bg-rose-500/15 hover:text-rose-300 active:scale-[0.98]"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -526,7 +558,7 @@ export const Step1Upload: React.FC<Step1UploadProps> = ({
                       disabled={isProcessing}
                       onClick={() => selectiveSrtInputRef.current?.click()}
                       title="Başka bir seçme .SRT dosyası yükle"
-                      className="rounded px-1.5 py-0.5 text-[11px] text-[#94A3B8] hover:bg-white/[0.05] hover:text-[#F1F5F9]"
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-white/[0.14] bg-white/[0.06] px-2.5 py-1 text-xs font-medium text-[#E2E8F0] transition-all hover:border-white/25 hover:bg-white/[0.12] active:scale-[0.98]"
                     >
                       Değiştir
                     </button>
@@ -534,7 +566,7 @@ export const Step1Upload: React.FC<Step1UploadProps> = ({
                       type="button"
                       onClick={onClearSelectiveSrt}
                       title="Seçme altyazıyı kaldır"
-                      className="rounded p-1 text-[#64748B] hover:bg-white/[0.05] hover:text-rose-400"
+                      className="inline-flex cursor-pointer items-center justify-center rounded-md border border-white/[0.14] bg-white/[0.06] p-1 text-[#94A3B8] transition-all hover:border-rose-400/45 hover:bg-rose-500/15 hover:text-rose-300 active:scale-[0.98]"
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>
@@ -574,7 +606,7 @@ export const Step1Upload: React.FC<Step1UploadProps> = ({
                       disabled={isProcessing}
                       onClick={() => chaptersInputRef.current?.click()}
                       title="Başka bir bölüm başlığı dosyası yükle"
-                      className="rounded px-1.5 py-0.5 text-[11px] text-[#94A3B8] hover:bg-white/[0.05] hover:text-[#F1F5F9]"
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-white/[0.14] bg-white/[0.06] px-2.5 py-1 text-xs font-medium text-[#E2E8F0] transition-all hover:border-white/25 hover:bg-white/[0.12] active:scale-[0.98]"
                     >
                       Değiştir
                     </button>
@@ -582,7 +614,7 @@ export const Step1Upload: React.FC<Step1UploadProps> = ({
                       type="button"
                       onClick={onClearChapterTitles}
                       title="Bölüm başlıklarını kaldır"
-                      className="rounded p-1 text-[#64748B] hover:bg-white/[0.05] hover:text-rose-400"
+                      className="inline-flex cursor-pointer items-center justify-center rounded-md border border-white/[0.14] bg-white/[0.06] p-1 text-[#94A3B8] transition-all hover:border-rose-400/45 hover:bg-rose-500/15 hover:text-rose-300 active:scale-[0.98]"
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>

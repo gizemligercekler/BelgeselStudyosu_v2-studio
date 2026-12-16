@@ -614,22 +614,28 @@ async function runSuite() {
       );
       assert.equal(traversalCheck.safe, false, 'Path traversal to projects/ MUST be blocked');
 
-      // Symlink escape test
+      // Symlink escape test (Windows non-admin throws EPERM on file symlinks)
       const escapeLink = path.join(fakeArchiveRoot, 'kenan', 'evil_escape_link.png');
-      fs.symlinkSync(projApprovedImg, escapeLink);
+      let hasSymlink = false;
+      try {
+        fs.symlinkSync(projApprovedImg, escapeLink);
+        hasSymlink = true;
+      } catch (err: any) {
+        if (err?.code !== 'EPERM' && err?.code !== 'EACCES') throw err;
+      }
 
       const badDel = await deleteArchiveItems({
         ids: ['../projects/demo_belgeseli/media/scene_01_ai_baal.png'],
         relPaths: [
           '../projects/demo_belgeseli/media/scene_01_ai_baal.png',
           projApprovedImg,
-          'kenan/evil_escape_link.png',
+          ...(hasSymlink ? ['kenan/evil_escape_link.png'] : []),
         ],
         mediaLibraryRoot: fakeArchiveRoot,
         localLibraryJsonPath: fakeLocalLibJson,
       });
       assert.equal(badDel.deletedCount, 0, 'Zero files may be deleted on traversal/project/symlink escape attempts');
-      assert.ok(badDel.rejected.length >= 3);
+      assert.ok(badDel.rejected.length >= (hasSymlink ? 3 : 2));
       assert.ok(fs.existsSync(projApprovedImg), 'projects/demo_belgeseli file MUST remain 100% intact');
 
       // Legitimate delete inside media-library/

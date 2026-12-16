@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Play, RotateCcw, Search, Square, Volume2, VolumeX, X } from 'lucide-react';
+import { Check, Lock, LockOpen, Play, RotateCcw, Search, Square, Volume2, VolumeX, X } from 'lucide-react';
 import {
   AutoSfxPlanPreviewItem,
   SceneCustomSfxConfig,
@@ -39,8 +39,21 @@ interface SceneSfxPopoverProps {
   libraryItems: SfxLibraryEntryItem[];
   isLoadingLibrary?: boolean;
   onEnsureLibraryLoaded?: () => void;
+  /** v5.0.1: Aktif projede aynı SFX dosyasına sahip toplam sahne sayısı */
+  matchingSceneCount?: number;
+  /** v5.0.1: sfx-library/user_sfx_defaults.json içinde bu SFX için kayıtlı varsayılan dB */
+  savedUserDefaultDb?: number | null;
+  /** v5.0.1: Aktif projedeki aynı SFX'e sahip tüm sahnelere atomik dB / susturma uygula */
+  onBatchApplySameSfx?: (params: {
+    targetSfxPath: string;
+    volumeDb?: number | null;
+    muteAutoSfx?: boolean;
+  }) => void;
+  /** v5.0.1: Gelecek projeler için bu SFX'in varsayılan dB tercihini user_sfx_defaults.json'a kaydet */
+  onSaveUserSfxDefault?: (targetSfxPath: string, volumeDb: number | null) => void;
   onChangeSceneSfx: (patch: {
     muteAutoSfx?: boolean;
+    sfxLocked?: boolean;
     customSfx?: SceneCustomSfxConfig | null;
     sfxVolumeDb?: number | null;
   }) => void;
@@ -57,19 +70,50 @@ export const SceneSfxPopover: React.FC<SceneSfxPopoverProps> = ({
   libraryItems,
   isLoadingLibrary = false,
   onEnsureLibraryLoaded,
+  matchingSceneCount = 0,
+  savedUserDefaultDb = null,
+  onBatchApplySameSfx,
+  onSaveUserSfxDefault,
   onChangeSceneSfx,
 }) => {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [playingPath, setPlayingPath] = useState<string | null>(null);
+  const [applyToAllMatching, setApplyToAllMatching] = useState(false);
+  const [saveAsFutureDefault, setSaveAsFutureDefault] = useState(
+    () => typeof savedUserDefaultDb === 'number' && Number.isFinite(savedUserDefaultDb)
+  );
   const containerRef = useRef<HTMLDivElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const hasCustom = Boolean(scene.customSfx && scene.customSfx.path);
   const isMuted = scene.muteAutoSfx === true;
+  const isSfxLocked = scene.sfxLocked === true;
   const hasAuto = Boolean(autoMatch && autoMatch.kind !== 'none');
 
-  const defaultVolDb = hasCustom ? SCENE_SFX_DEFAULT_CUSTOM_DB : SCENE_SFX_DEFAULT_AUTO_DB;
+  const activeSfxPath = hasCustom
+    ? scene.customSfx?.path?.trim() || null
+    : hasAuto
+      ? autoMatch?.relPath?.trim() || null
+      : null;
+
+  const effectiveSavedDefaultDb =
+    typeof savedUserDefaultDb === 'number' && Number.isFinite(savedUserDefaultDb)
+      ? clampSceneSfxDb(savedUserDefaultDb)
+      : typeof autoMatch?.defaultVolumeDb === 'number' && Number.isFinite(autoMatch.defaultVolumeDb)
+        ? clampSceneSfxDb(autoMatch.defaultVolumeDb)
+        : null;
+
+  const defaultVolDb =
+    effectiveSavedDefaultDb !== null
+      ? effectiveSavedDefaultDb
+      : hasCustom
+        ? SCENE_SFX_DEFAULT_CUSTOM_DB
+        : SCENE_SFX_DEFAULT_AUTO_DB;
+
+  useEffect(() => {
+    setSaveAsFutureDefault(effectiveSavedDefaultDb !== null);
+  }, [effectiveSavedDefaultDb, activeSfxPath]);
   const hasExplicitVolume =
     (typeof scene.customSfx?.volumeDb === 'number' && Number.isFinite(scene.customSfx.volumeDb)) ||
     (typeof scene.sfxVolumeDb === 'number' && Number.isFinite(scene.sfxVolumeDb));
@@ -87,7 +131,7 @@ export const SceneSfxPopover: React.FC<SceneSfxPopoverProps> = ({
   const currentVolPct = dbToLevelPercent(currentVolDb);
   const currentPreviewGain = dbToPreviewGain(currentVolDb);
 
-  const hasOverride = hasCustom || isMuted || hasExplicitVolume;
+  const hasOverride = hasCustom || isMuted || hasExplicitVolume || isSfxLocked;
 
   const stopPreview = () => {
     if (audioRef.current) {
@@ -163,7 +207,12 @@ export const SceneSfxPopover: React.FC<SceneSfxPopoverProps> = ({
     if (audioRef.current && playingPath) {
       audioRef.current.volume = dbToPreviewGain(nextDb);
     }
-    if (hasCustom && scene.customSfx) {
+    if (applyToAllMatching && activeSfxPath && matchingSceneCount >= 2 && onBatchApplySameSfx) {
+      onBatchApplySameSfx({
+        targetSfxPath: activeSfxPath,
+        volumeDb: nextDb,
+      });
+    } else if (hasCustom && scene.customSfx) {
       onChangeSceneSfx({
         muteAutoSfx: undefined,
         sfxVolumeDb: nextDb,
@@ -177,13 +226,21 @@ export const SceneSfxPopover: React.FC<SceneSfxPopoverProps> = ({
         sfxVolumeDb: nextDb,
       });
     }
+    if (saveAsFutureDefault && activeSfxPath && onSaveUserSfxDefault) {
+      onSaveUserSfxDefault(activeSfxPath, nextDb);
+    }
   };
 
   const handleResetVolume = () => {
     if (audioRef.current && playingPath) {
       audioRef.current.volume = dbToPreviewGain(defaultVolDb);
     }
-    if (hasCustom && scene.customSfx) {
+    if (applyToAllMatching && activeSfxPath && matchingSceneCount >= 2 && onBatchApplySameSfx) {
+      onBatchApplySameSfx({
+        targetSfxPath: activeSfxPath,
+        volumeDb: null,
+      });
+    } else if (hasCustom && scene.customSfx) {
       const { volumeDb: _omit, ...restCustom } = scene.customSfx;
       onChangeSceneSfx({
         sfxVolumeDb: null,
@@ -216,9 +273,9 @@ export const SceneSfxPopover: React.FC<SceneSfxPopoverProps> = ({
   const volumeSuffix = !isMuted && hasExplicitVolume ? ` (${currentVolDb} dB)` : '';
 
   const badgeText = hasCustom
-    ? `🔊 ${customDisplayName}${volumeSuffix}`
+    ? `${isSfxLocked ? '🔒' : '🔊'} ${customDisplayName}${volumeSuffix}`
     : isMuted
-      ? '🔇 SFX Kapalı'
+      ? `${isSfxLocked ? '🔒 ' : ''}🔇 SFX Kapalı`
       : hasAuto
         ? `🔊 Oto: ${autoDisplayLabel}${volumeSuffix}`
         : '+ 🔊 SFX';
@@ -439,22 +496,46 @@ export const SceneSfxPopover: React.FC<SceneSfxPopoverProps> = ({
             </div>
           </div>
 
-          {/* 3. One-click Mute Auto SFX + Reset */}
+          {/* 3. One-click Mute Auto SFX + Manual Lock Status + Reset */}
+          {isSfxLocked && (
+            <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-amber-400/25 bg-amber-500/8 px-2.5 py-1.5 text-[10px]">
+              <span className="inline-flex items-center gap-1 font-medium text-amber-200">
+                <Lock className="h-3 w-3 shrink-0" />
+                <span>Manuel kilitli (oto-SFX ezmez)</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => onChangeSceneSfx({ sfxLocked: false })}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-white/[0.14] bg-white/[0.06] px-2 py-0.5 text-[10px] font-medium text-[#E2E8F0] transition-all hover:border-white/25 hover:bg-white/[0.12] active:scale-[0.98]"
+              >
+                <LockOpen className="h-2.5 w-2.5" />
+                <span>Kilidi Aç</span>
+              </button>
+            </div>
+          )}
+
           <div className="mb-2 flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => {
                 if (isMuted) {
-                  onChangeSceneSfx({ muteAutoSfx: undefined });
+                  onChangeSceneSfx({ muteAutoSfx: undefined, sfxLocked: false });
                 } else {
                   stopPreview();
-                  onChangeSceneSfx({ muteAutoSfx: true, customSfx: null });
+                  if (applyToAllMatching && activeSfxPath && matchingSceneCount >= 2 && onBatchApplySameSfx) {
+                    onBatchApplySameSfx({
+                      targetSfxPath: activeSfxPath,
+                      muteAutoSfx: true,
+                    });
+                  } else {
+                    onChangeSceneSfx({ muteAutoSfx: true, customSfx: null, sfxLocked: true });
+                  }
                 }
               }}
-              className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition-colors ${
+              className={`flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition-colors ${
                 isMuted
                   ? 'border-amber-400/45 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
-                  : 'border-white/[0.1] bg-[#0B0F17] text-[#CBD5E1] hover:border-white/[0.2] hover:text-white'
+                  : 'border-white/[0.14] bg-white/[0.06] text-[#CBD5E1] hover:border-white/25 hover:bg-white/[0.12] hover:text-white'
               }`}
             >
               <VolumeX className="h-3 w-3 shrink-0" />
@@ -466,21 +547,91 @@ export const SceneSfxPopover: React.FC<SceneSfxPopoverProps> = ({
             {hasOverride && (
               <button
                 type="button"
-                title="Varsayılana dön (özel SFX, ses seviyesi ve susturmayı temizle)"
+                title="Varsayılana dön (özel SFX, kilit, ses seviyesi ve susturmayı temizle)"
                 onClick={() => {
                   onChangeSceneSfx({
                     muteAutoSfx: undefined,
+                    sfxLocked: false,
                     customSfx: null,
                     sfxVolumeDb: null,
                   });
                 }}
-                className="flex shrink-0 items-center gap-1 rounded-lg border border-white/[0.1] bg-[#0B0F17] px-2 py-1.5 text-[11px] text-[#94A3B8] transition-colors hover:border-[#D99B26]/45 hover:text-[#FDE68A]"
+                className="flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-white/[0.14] bg-white/[0.06] px-2 py-1.5 text-[11px] text-[#94A3B8] transition-all hover:border-[#D99B26]/45 hover:bg-white/[0.12] hover:text-[#FDE68A] active:scale-[0.98]"
               >
                 <RotateCcw className="h-3 w-3" />
                 <span>↺</span>
               </button>
             )}
           </div>
+
+          {/* v5.0.1: Ergonomic 2-Checkbox Batch & Persistent Default SFX Volume Controls */}
+          {activeSfxPath && (
+            <div className="mb-2 space-y-1.5 rounded-lg border border-white/[0.08] bg-[#0B0F17]/75 px-2.5 py-2 text-[11px]">
+              {matchingSceneCount >= 2 && onBatchApplySameSfx && (
+                <label className="flex cursor-pointer select-none items-center gap-2 text-[#CBD5E1] transition-colors hover:text-white">
+                  <input
+                    type="checkbox"
+                    data-testid={`scene-sfx-apply-all-${scene.id}`}
+                    checked={applyToAllMatching}
+                    onChange={(e) => {
+                      const nextChecked = e.target.checked;
+                      setApplyToAllMatching(nextChecked);
+                      if (nextChecked) {
+                        if (isMuted) {
+                          onBatchApplySameSfx({
+                            targetSfxPath: activeSfxPath,
+                            muteAutoSfx: true,
+                          });
+                        } else {
+                          onBatchApplySameSfx({
+                            targetSfxPath: activeSfxPath,
+                            volumeDb: currentVolDb,
+                          });
+                        }
+                      }
+                    }}
+                    className="h-3.5 w-3.5 cursor-pointer rounded border-white/25 bg-[#111722] accent-[#D99B26]"
+                  />
+                  <span className="leading-snug">
+                    Bu projedeki tüm eşleşen{' '}
+                    <span className="font-mono font-semibold text-[#FDE68A]">
+                      ({matchingSceneCount})
+                    </span>{' '}
+                    sahneye uygula
+                  </span>
+                </label>
+              )}
+
+              {onSaveUserSfxDefault && (
+                <label className="flex cursor-pointer select-none items-center gap-2 text-[#CBD5E1] transition-colors hover:text-white">
+                  <input
+                    type="checkbox"
+                    data-testid={`scene-sfx-save-default-${scene.id}`}
+                    checked={saveAsFutureDefault}
+                    disabled={isMuted}
+                    onChange={(e) => {
+                      const nextChecked = e.target.checked;
+                      setSaveAsFutureDefault(nextChecked);
+                      if (nextChecked) {
+                        onSaveUserSfxDefault(activeSfxPath, currentVolDb);
+                      } else {
+                        onSaveUserSfxDefault(activeSfxPath, null);
+                      }
+                    }}
+                    className="h-3.5 w-3.5 cursor-pointer rounded border-white/25 bg-[#111722] accent-[#D99B26] disabled:cursor-not-allowed disabled:opacity-45"
+                  />
+                  <span className="leading-snug">
+                    Gelecek projeler için varsayılan ses yap
+                    {effectiveSavedDefaultDb !== null && (
+                      <span className="ml-1 font-mono text-[10px] text-emerald-300/90">
+                        ({effectiveSavedDefaultDb} dB)
+                      </span>
+                    )}
+                  </span>
+                </label>
+              )}
+            </div>
+          )}
 
           {/* 4. Real sfx-library/ Filter + Inline Play & Select */}
           <div className="relative mb-1.5">
@@ -557,6 +708,7 @@ export const SceneSfxPopover: React.FC<SceneSfxPopoverProps> = ({
                           : SCENE_SFX_DEFAULT_CUSTOM_DB;
                         onChangeSceneSfx({
                           muteAutoSfx: undefined,
+                          sfxLocked: true,
                           sfxVolumeDb: hasExplicitVolume ? currentVolDb : null,
                           customSfx: {
                             path: item.relPath,
@@ -593,13 +745,14 @@ export const SceneSfxPopover: React.FC<SceneSfxPopoverProps> = ({
                 onClick={() => {
                   onChangeSceneSfx({
                     muteAutoSfx: undefined,
+                    sfxLocked: false,
                     customSfx: null,
                     sfxVolumeDb: null,
                   });
                 }}
-                className="text-[10px] font-medium text-[#94A3B8] transition-colors hover:text-[#FDE68A]"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-white/[0.14] bg-white/[0.06] px-2.5 py-1 text-[11px] font-medium text-[#CBD5E1] transition-all hover:border-white/25 hover:bg-white/[0.12] hover:text-[#FDE68A] active:scale-[0.98]"
               >
-                ↺ Varsayılana Dön
+                <span>↺ Varsayılana Dön</span>
               </button>
             </div>
           )}

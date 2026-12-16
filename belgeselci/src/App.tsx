@@ -13,6 +13,8 @@ import {
   DEFAULT_STUDIO_FLOW_SETTINGS,
   DEFAULT_SUBTITLE_STYLE,
   DEFAULT_ZOOM_SPEED_PER_SEC,
+  CulturalMotifId,
+  DEFAULT_CULTURAL_MOTIF_ID,
   DialogueSubtitleEntry,
   DirectorAction,
   EditorSettings,
@@ -22,6 +24,8 @@ import {
   KineticHighlightSelectionMap,
   KineticSubtitleMode,
   MotionThemeId,
+  normalizeCulturalMotifOrUndefined,
+  resolveCulturalMotif,
   PersistedSession,
   PersistedUserPreferences,
   PlanPreferences,
@@ -73,6 +77,7 @@ import {
   sanitizeSlugClient,
 } from './utils/sceneMediaMeta';
 import { generateAutoSfxTrack } from './utils/sfxPlanner';
+import { autoSyncSingleSceneSfx } from './utils/sfxMatcher';
 import { notifyError, notifySuccess } from './utils/soundNotifier';
 import {
   isServerReachable,
@@ -99,6 +104,7 @@ import {
   RetryNotice,
   saveProjectAudio,
   saveProjectTimeline,
+  saveProjectCulturalMotifApi,
   saveProjectVisualMoodApi,
   saveStudioDefaults,
   SyncedTimelineSceneInfo,
@@ -416,6 +422,7 @@ function hydrateTimelineScenesFromDisk(
           ? { atmosphereTag: raw.atmosphereTag.trim() }
           : {}),
         ...(raw.muteAutoSfx === true ? { muteAutoSfx: true } : {}),
+        ...(raw.sfxLocked === true ? { sfxLocked: true } : {}),
         ...(typeof raw.sfxVolumeDb === 'number' && Number.isFinite(raw.sfxVolumeDb)
           ? {
               sfxVolumeDb: Math.max(
@@ -799,6 +806,9 @@ export default function App() {
   });
   const [visualMoodPreset, setVisualMoodPreset] = useState<VisualMoodPreset>(() =>
     resolveVisualMoodPreset(saved?.visualMoodPreset)
+  );
+  const [culturalMotif, setCulturalMotif] = useState<CulturalMotifId>(() =>
+    resolveCulturalMotif(saved?.culturalMotif).id
   );
   const [audioFileName, setAudioFileName] = useState<string>(
     hasSavedTimeline ? saved?.audioFileName || '' : ''
@@ -1292,6 +1302,7 @@ export default function App() {
         sfxTrack,
         motionThemeId,
         visualMoodPreset,
+        culturalMotif,
         settings,
       };
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
@@ -1323,6 +1334,7 @@ export default function App() {
     sfxTrack,
     motionThemeId,
     visualMoodPreset,
+    culturalMotif,
     settings,
   ]);
 
@@ -1377,6 +1389,10 @@ export default function App() {
         const nextMood = normalizeVisualMoodPresetOrUndefined(res.visualMoodPreset);
         if (nextMood) {
           setVisualMoodPreset(nextMood);
+        }
+        const nextMotif = normalizeCulturalMotifOrUndefined(res.culturalMotif);
+        if (nextMotif) {
+          setCulturalMotif(nextMotif);
         }
         const diskSelective =
           Array.isArray(res.selectiveSubtitles) && res.selectiveSubtitles.length > 0
@@ -1932,8 +1948,26 @@ export default function App() {
   };
 
   const handleUpdateScene = (sceneIndex: number, patch: Partial<TimelineScene>) => {
+    const isExplicitSfxPatch =
+      'customSfx' in patch || 'muteAutoSfx' in patch || 'sfxLocked' in patch || 'sfxVolumeDb' in patch;
+    const isVisualOrAtmoPatch =
+      'filename' in patch ||
+      'imagePath' in patch ||
+      'atmosphereTag' in patch ||
+      'imagePrompt' in patch ||
+      'mediaType' in patch ||
+      'videoClips' in patch ||
+      'motionSpec' in patch;
+
     setScenes((prev) =>
-      prev.map((sc, idx) => (idx === sceneIndex ? { ...sc, ...patch } : sc))
+      prev.map((sc, idx) => {
+        if (idx !== sceneIndex) return sc;
+        const merged: TimelineScene = { ...sc, ...patch };
+        if (isVisualOrAtmoPatch && !isExplicitSfxPatch && merged.sfxLocked !== true) {
+          return autoSyncSingleSceneSfx(merged).scene;
+        }
+        return merged;
+      })
     );
   };
 
@@ -2581,6 +2615,11 @@ export default function App() {
         normalizeVisualMoodPresetOrUndefined(tl?.visualMoodPreset) ??
         normalizeVisualMoodPresetOrUndefined(snap.session?.visualMoodPreset) ??
         DEFAULT_VISUAL_MOOD_PRESET;
+      const nextCulturalMotif: CulturalMotifId =
+        normalizeCulturalMotifOrUndefined(diskRes.culturalMotif) ??
+        normalizeCulturalMotifOrUndefined(tl?.culturalMotif) ??
+        normalizeCulturalMotifOrUndefined(snap.session?.culturalMotif) ??
+        DEFAULT_CULTURAL_MOTIF_ID;
       setAudioFile(null);
       setAudioObjectUrl(nextAudioUrl);
       setAudioFileName(detectedAudio);
@@ -2588,6 +2627,7 @@ export default function App() {
       setProjectAudioStatus(diskHasAudio ? 'found' : 'missing');
       setMotionThemeId(nextThemeId);
       setVisualMoodPreset(nextVisualMoodPreset);
+      setCulturalMotif(nextCulturalMotif);
       setTotalAudioDuration(nextTotalDuration);
       setImages([]);
       setSrtFileName('');
@@ -3851,6 +3891,14 @@ export default function App() {
                 void saveProjectVisualMoodApi(slug, nextMood).catch(() => undefined);
               }
             }}
+            culturalMotif={culturalMotif}
+            onChangeCulturalMotif={(nextMotif) => {
+              setCulturalMotif(nextMotif);
+              const slug = projectSlug.trim();
+              if (slug) {
+                void saveProjectCulturalMotifApi(slug, nextMotif).catch(() => undefined);
+              }
+            }}
           />
         )}
 
@@ -3868,6 +3916,8 @@ export default function App() {
                 void saveProjectVisualMoodApi(slug, nextMood).catch(() => undefined);
               }
             }}
+            culturalMotif={culturalMotif}
+            onChangeCulturalMotif={setCulturalMotif}
             onChangeChapterTitles={setChapterTitles}
             audioFileName={audioFileName}
             audioObjectUrl={audioObjectUrl}
@@ -3964,6 +4014,7 @@ export default function App() {
             studioDefaults={studioDefaults}
             motionThemeId={motionThemeId}
             visualMoodPreset={visualMoodPreset}
+            culturalMotif={culturalMotif}
             onPatchStudioDefaults={scheduleSaveStudioDefaults}
             onEnsureProjectSlug={handleEnsureProjectSlug}
             onReattachAudio={handleReattachAudio}
