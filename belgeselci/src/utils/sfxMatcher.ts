@@ -76,6 +76,46 @@ export interface MatchRealSfxOptions {
   minCategoryGapSec?: number;
   maxDensityRatio?: number;
   minScore?: number;
+  /** v5.0.8: sfx-library/user_sfx_defaults.json haritası (ör. {"thunder_lightning/thunder_crack_rumble.mp3": -25}) */
+  userDefaults?: Record<string, number> | null;
+}
+
+export function lookupUserSfxDefaultDbForRealSfx(
+  userDefaults: Record<string, number> | null | undefined,
+  relPath?: string | null,
+  fileName?: string | null
+): number | undefined {
+  if (!userDefaults || typeof userDefaults !== 'object') return undefined;
+  const normalizeKey = (raw: string): string =>
+    String(raw || '')
+      .trim()
+      .replace(/\\/g, '/')
+      .replace(/^\/+/, '')
+      .toLowerCase();
+
+  const normRel = relPath ? normalizeKey(relPath) : '';
+  if (normRel) {
+    for (const [k, v] of Object.entries(userDefaults)) {
+      if (typeof v !== 'number' || !Number.isFinite(v)) continue;
+      if (normalizeKey(k) === normRel) {
+        return Math.max(-40, Math.min(0, Math.round(v)));
+      }
+    }
+  }
+
+  const baseTarget = normalizeKey(fileName || (normRel ? normRel.split('/').pop() || '' : ''));
+  if (baseTarget) {
+    for (const [k, v] of Object.entries(userDefaults)) {
+      if (typeof v !== 'number' || !Number.isFinite(v)) continue;
+      const nk = normalizeKey(k);
+      const kBase = nk.split('/').pop() || nk;
+      if (kBase === baseTarget) {
+        return Math.max(-40, Math.min(0, Math.round(v)));
+      }
+    }
+  }
+
+  return undefined;
 }
 
 export interface RealSfxCategorySummary {
@@ -1432,11 +1472,21 @@ export function matchRealSfxForScenes(
       typeof item.category.defaultDb === 'number' && Number.isFinite(item.category.defaultDb)
         ? item.category.defaultDb
         : -14;
+    const userDefaultDb = lookupUserSfxDefaultDbForRealSfx(
+      options.userDefaults,
+      relPath,
+      chosenFile.name
+    );
     const sceneOverrideDb =
       typeof item.scene.sfxVolumeDb === 'number' && Number.isFinite(item.scene.sfxVolumeDb)
-        ? Math.max(-30, Math.min(-4, Math.round(item.scene.sfxVolumeDb)))
+        ? Math.max(-40, Math.min(0, Math.round(item.scene.sfxVolumeDb)))
         : null;
-    const volumeDb = sceneOverrideDb !== null ? sceneOverrideDb : baseDb;
+    const volumeDb =
+      sceneOverrideDb !== null
+        ? sceneOverrideDb
+        : userDefaultDb !== undefined
+          ? userDefaultDb
+          : baseDb;
 
     events.push({
       sceneIndex: item.sceneIndex,

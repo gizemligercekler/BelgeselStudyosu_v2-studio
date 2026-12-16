@@ -183,6 +183,43 @@ export interface SfxLibraryStatusResponse {
   totalFiles: number;
   categories: SfxLibraryCategoryStatus[];
   ambienceStatus?: AmbienceStatusResponse;
+  /** v5.0.8: sfx-library/user_sfx_defaults.json kalıcı varsayılan dB haritası */
+  userDefaults?: Record<string, number>;
+}
+
+export type VideoEncoderMode = 'auto' | 'cpu';
+
+export interface AnimationFingerprintParts {
+  theme: string;
+  spec: string;
+  backdrop: string;
+  html: string;
+  engine: string;
+  duration: string;
+}
+
+export interface SceneAnimationFingerprintStatus {
+  sceneIndex: number;
+  sceneId: string;
+  orderNumber: number;
+  cleanTitle: string;
+  template: string;
+  renderedPath: string | null;
+  fingerprint: string;
+  storedFingerprint: string | null;
+  parts: AnimationFingerprintParts;
+  needsRefresh: boolean;
+  reasonsTr: string[];
+  renderedAt?: string | null;
+}
+
+export interface ProjectAnimationsFingerprintResponse {
+  ok: boolean;
+  projectSlug: string;
+  total: number;
+  changedCount: number;
+  upToDateCount: number;
+  scenes: SceneAnimationFingerprintStatus[];
 }
 
 export type AtmosphereFxMode = 'off' | 'subtle' | 'vivid';
@@ -391,6 +428,7 @@ export interface StudioDefaults {
   alignmentModel?: string;
   customLlmBaseUrl?: string;
   customLlmModel?: string;
+  videoEncoderMode?: VideoEncoderMode;
   updatedAt?: string;
 }
 
@@ -1228,7 +1266,10 @@ export type DirectorAction =
   | { type: 'set_ambience_audio'; value: boolean }
   | { type: 'set_micro_sfx'; value: boolean }
   | { type: 'navigate_step'; value: WizardStep }
-  | { type: 'open_modal'; value: 'script_architect' | 'quality_audit' | 'youtube_packager' };
+  | { type: 'open_modal'; value: 'script_architect' | 'quality_audit' | 'youtube_packager' }
+  | { type: 'set_sfx_default_db'; path: string; volumeDb: number; labelTr?: string }
+  | { type: 'batch_scene_sfx_db'; target: string; volumeDb: number; labelTr?: string }
+  | { type: 'batch_scene_sfx_mute'; target: string; mute: boolean; labelTr?: string };
 
 export type PacingRadarAlertCode = 'hook_slow' | 'long_static_scene' | 'monotone_streak';
 

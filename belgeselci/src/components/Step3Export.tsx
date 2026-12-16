@@ -47,6 +47,7 @@ import {
   DEFAULT_SUBTITLE_SYNC_OFFSET_SEC,
   DialogueSubtitleEntry,
   EditorSettings,
+  FIXED_DISSOLVE_SEC,
   KineticHighlightSelectionMap,
   KineticSubtitleMode,
   MAX_SUBTITLE_SYNC_OFFSET_SEC,
@@ -65,6 +66,7 @@ import {
   TimelineScene,
   TranscriptSegment,
   CulturalMotifId,
+  VideoEncoderMode,
   VisualMoodPreset,
 } from '../types/editor';
 import {
@@ -93,6 +95,7 @@ import {
 } from '../utils/sfxMatcher';
 import {
   analyzePacingRadarApi,
+  buildProjectAudioUrl,
   cancelFinalProjectRender,
   deleteBrandMusic,
   fetchAmbienceStatus,
@@ -100,6 +103,7 @@ import {
   fetchFinalRenderStatus,
   fetchQualityAuditState,
   fetchSfxLibraryStatus,
+  fetchUserSfxDefaults,
   FinalRenderJobStatus,
   getSfxPreviewUrl,
   loadProjectTimeline,
@@ -125,6 +129,7 @@ import {
 } from './ChapterTitleStyleEditor';
 import { SfxLibraryModal } from './SfxLibraryModal';
 import { QualityAuditModal } from './QualityAuditModal';
+import { LiveDocumentaryPlayerModal } from './LiveDocumentaryPlayerModal';
 import { getQualityAuditStatusSummary } from '../utils/qualityAuditFormat';
 import { notifyError, notifySuccess } from '../utils/soundNotifier';
 
@@ -280,6 +285,36 @@ export const Step3Export: React.FC<Step3ExportProps> = ({
   const [finalRenderError, setFinalRenderError] = useState<string | null>(null);
   const [activeRenderSlug, setActiveRenderSlug] = useState<string>(projectSlug);
   const [openingFolderMsg, setOpeningFolderMsg] = useState<string | null>(null);
+  const [livePlayerOpen, setLivePlayerOpen] = useState(false);
+  const [audioFileObjectUrl, setAudioFileObjectUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!audioFile) {
+      setAudioFileObjectUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(audioFile);
+    setAudioFileObjectUrl(url);
+    return () => {
+      URL.revokeObjectURL(url);
+    };
+  }, [audioFile]);
+
+  // v5.0.8: Hardware Encoder Mode ('auto' QSV/NVENC/AMF -> libx264 fallback | 'cpu' force libx264)
+  const [localVideoEncoderMode, setLocalVideoEncoderMode] = useState<VideoEncoderMode>(
+    studioDefaults?.videoEncoderMode === 'cpu' ? 'cpu' : 'auto'
+  );
+  const videoEncoderMode: VideoEncoderMode =
+    studioDefaults?.videoEncoderMode === 'cpu'
+      ? 'cpu'
+      : studioDefaults?.videoEncoderMode === 'auto'
+        ? 'auto'
+        : localVideoEncoderMode;
+
+  const handleChangeVideoEncoderMode = (nextMode: VideoEncoderMode) => {
+    setLocalVideoEncoderMode(nextMode);
+    onPatchStudioDefaults?.({ videoEncoderMode: nextMode });
+  };
 
   useEffect(() => {
     if (finalRenderJob?.status !== 'running') return;
@@ -640,7 +675,10 @@ export const Step3Export: React.FC<Step3ExportProps> = ({
   };
 
   const matchedRealSfxEvents = useMemo(
-    () => matchRealSfxForScenes(scenes, sfxLibraryStatus?.categories || []),
+    () =>
+      matchRealSfxForScenes(scenes, sfxLibraryStatus?.categories || [], {
+        userDefaults: sfxLibraryStatus?.userDefaults,
+      }),
     [scenes, sfxLibraryStatus]
   );
 
@@ -1075,8 +1113,34 @@ export const Step3Export: React.FC<Step3ExportProps> = ({
     } else {
       setQaAuditReport(null);
     }
+    const handleSfxDefaultsChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ userDefaults?: Record<string, number> }>).detail;
+      if (detail?.userDefaults && typeof detail.userDefaults === 'object') {
+        const nextDefaults = detail.userDefaults;
+        setSfxLibraryStatus((prev) =>
+          prev ? { ...prev, userDefaults: nextDefaults } : prev
+        );
+      } else {
+        void fetchUserSfxDefaults()
+          .then((defaults) => {
+            if (!active || !defaults || typeof defaults !== 'object') return;
+            setSfxLibraryStatus((prev) =>
+              prev ? { ...prev, userDefaults: defaults } : prev
+            );
+          })
+          .catch(() => undefined);
+      }
+      void fetchSfxLibraryStatus()
+        .then((status) => {
+          if (active) setSfxLibraryStatus(status);
+        })
+        .catch(() => undefined);
+    };
+    window.addEventListener('belgesel:sfx-defaults-changed', handleSfxDefaultsChanged);
+
     return () => {
       active = false;
+      window.removeEventListener('belgesel:sfx-defaults-changed', handleSfxDefaultsChanged);
       stopRenderPolling();
       if (brandMusicAudioRef.current) {
         brandMusicAudioRef.current.pause();
@@ -1711,7 +1775,9 @@ export const Step3Export: React.FC<Step3ExportProps> = ({
           if (latestSfxStatus) setSfxLibraryStatus(latestSfxStatus);
         }
         if (latestSfxStatus && latestSfxStatus.readyCategories > 0) {
-          const freshEvents = matchRealSfxForScenes(scenes, latestSfxStatus.categories);
+          const freshEvents = matchRealSfxForScenes(scenes, latestSfxStatus.categories, {
+            userDefaults: latestSfxStatus.userDefaults,
+          });
           if (freshEvents.length > 0) {
             effectiveRealSfxConfig = {
               enabled: true,
@@ -1754,7 +1820,8 @@ export const Step3Export: React.FC<Step3ExportProps> = ({
         motionThemeId,
         visualMoodPreset,
         culturalMotif,
-        safeSubtitleSyncOffsetSec
+        safeSubtitleSyncOffsetSec,
+        videoEncoderMode
       );
 
       const startedRes = await startFinalProjectRender(slug, {
@@ -1767,7 +1834,8 @@ export const Step3Export: React.FC<Step3ExportProps> = ({
         atmosphereFxMode,
         ambienceAudioEnabled,
         enableMicroSfx,
-        cpu: false,
+        videoEncoderMode,
+        cpu: videoEncoderMode === 'cpu',
         noSfx: true,
         noAiAudio: true,
         resume: resumeMode,
@@ -1869,6 +1937,16 @@ export const Step3Export: React.FC<Step3ExportProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            disabled={scenes.length === 0}
+            onClick={() => setLivePlayerOpen(true)}
+            title="Final render beklemeden ses, müzik, SFX, animasyon ve altyazıları canlı izle (0 sn)"
+            className="flex shrink-0 items-center gap-1.5 rounded-md border border-emerald-400/45 bg-emerald-500/15 px-3.5 py-2 text-xs font-semibold text-emerald-100 transition-colors hover:border-emerald-300/70 hover:bg-emerald-500/25 disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            <Play className="h-3.5 w-3.5 fill-current text-emerald-300" />
+            <span>Belgeseli Canlı İzle (0 sn)</span>
+          </button>
           {onOpenYoutubePackager && (
             <button
               type="button"
@@ -2287,17 +2365,50 @@ export const Step3Export: React.FC<Step3ExportProps> = ({
           onSceneUpdated={onSceneUpdated}
         />
 
-        {/* Single-line Active Engine Summary */}
+        {/* Single-line Active Engine Summary + Hardware Acceleration Mode Selector */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] pt-3 text-[11px] text-[#94A3B8]">
           <span>
-            Otomatik GPU · -14 LUFS Broadcast Master · YouTube Etkileşim{' '}
+            {videoEncoderMode === 'cpu'
+              ? 'Zorunlu CPU (libx264)'
+              : 'Otomatik GPU (QSV / NVENC / AMF → libx264)'}{' '}
+            · -14 LUFS Broadcast Master · YouTube Etkileşim{' '}
             <strong className={youtubeCtaEnabled ? 'text-emerald-300' : 'text-[#94A3B8]'}>
               {youtubeCtaEnabled ? 'Açık' : 'Kapalı'}
             </strong>
           </span>
-          <span className="font-mono text-[11px] text-[#64748B]">
-            Intel h264_qsv → libx264 otomatik
-          </span>
+
+          <div
+            role="group"
+            aria-label="Video Kodlayıcı Modu"
+            className="inline-flex items-center rounded-lg border border-white/[0.1] bg-[#0B0F17] p-0.5 text-[11px]"
+          >
+            <button
+              type="button"
+              disabled={isLocalRenderRunning}
+              onClick={() => handleChangeVideoEncoderMode('auto')}
+              title="Canlı 1-kare donanım probe'u ile h264_qsv / h264_nvenc / h264_amf kullanır; desteklenmezse otomatik libx264'e düşer"
+              className={`rounded-md px-2.5 py-1 font-medium transition-colors disabled:opacity-50 ${
+                videoEncoderMode === 'auto'
+                  ? 'bg-emerald-500/20 text-emerald-200'
+                  : 'text-[#94A3B8] hover:text-[#E2E8F0]'
+              }`}
+            >
+              ⚡ Otomatik GPU (QSV/NVENC → CPU)
+            </button>
+            <button
+              type="button"
+              disabled={isLocalRenderRunning}
+              onClick={() => handleChangeVideoEncoderMode('cpu')}
+              title="Donanım hızlandırma yerine yalnızca CPU libx264 kullanır"
+              className={`rounded-md px-2.5 py-1 font-medium transition-colors disabled:opacity-50 ${
+                videoEncoderMode === 'cpu'
+                  ? 'bg-[#D99B26]/20 text-[#FDE68A]'
+                  : 'text-[#94A3B8] hover:text-[#E2E8F0]'
+              }`}
+            >
+              🖥️ CPU (libx264)
+            </button>
+          </div>
         </div>
 
         {/* Prep / Error / Folder Opened Banners */}
@@ -4661,6 +4772,49 @@ export const Step3Export: React.FC<Step3ExportProps> = ({
           </div>
         </div>
       )}
+
+      <LiveDocumentaryPlayerModal
+        isOpen={livePlayerOpen}
+        onClose={() => setLivePlayerOpen(false)}
+        projectSlug={(activeRenderSlug || projectSlug || '').trim() || null}
+        projectTitle={
+          defaultMusicTopic || audioFileName.replace(/\.[^.]+$/, '') || 'Belgesel Projesi'
+        }
+        audioUrl={
+          audioFileObjectUrl ||
+          ((activeRenderSlug || projectSlug || '').trim()
+            ? buildProjectAudioUrl((activeRenderSlug || projectSlug).trim())
+            : null)
+        }
+        totalDurationSec={totalAudioDuration}
+        scenes={scenes}
+        chapters={chapterTitles}
+        subtitleSegments={activeSubtitleSegments}
+        subtitlesSrtText={effectiveBurnSubtitles ? subtitlesSrtStr : undefined}
+        subtitleSyncOffsetSec={safeSubtitleSyncOffsetSec}
+        dissolveDurationSec={FIXED_DISSOLVE_SEC}
+        zoomSpeedPerSec={zoomSpeedPerSec}
+        visualMoodPreset={visualMoodPreset}
+        realSfxEvents={realSfxEnabled ? matchedRealSfxEvents : []}
+        userSfxDefaults={sfxLibraryStatus?.userDefaults ?? null}
+        brandConfig={brandConfig}
+        brandMusicTracks={brandMusicPool}
+        onMuteSceneSfx={(sceneId) => {
+          const idx = scenes.findIndex((s) => s.id === sceneId);
+          if (idx >= 0) {
+            void handleMuteRealSfxScene(idx, scenes[idx].orderNumber);
+          }
+        }}
+        onJumpToScene={(sceneIdx) => {
+          setLivePlayerOpen(false);
+          const target = scenes[sceneIdx];
+          if (onJumpToScene) {
+            onJumpToScene(sceneIdx, target?.orderNumber);
+          } else {
+            onBackToTimeline();
+          }
+        }}
+      />
     </div>
   );
 };

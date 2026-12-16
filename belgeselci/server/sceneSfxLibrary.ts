@@ -58,8 +58,8 @@ export interface AutoSfxPlanPreviewItem {
 }
 
 export const USER_SFX_DEFAULTS_FILENAME = 'user_sfx_defaults.json';
-export const USER_SFX_MIN_DB = -30;
-export const USER_SFX_MAX_DB = -4;
+export const USER_SFX_MIN_DB = -40;
+export const USER_SFX_MAX_DB = 0;
 
 export type UserSfxDefaultsMap = Record<string, number>;
 

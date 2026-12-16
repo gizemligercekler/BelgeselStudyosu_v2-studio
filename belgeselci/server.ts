@@ -247,6 +247,10 @@ import {
   type DirectorAssistantLlmInvoker,
 } from './server/directorAssistant.ts';
 import {
+  evaluateProjectAnimationsFingerprintStatus,
+  writeSceneAnimationFingerprintSidecar,
+} from './server/animationFingerprint.ts';
+import {
   buildYoutubePackagerPrompt,
   computeYoutubeChapters,
   generateYoutubePackageWithAi,
@@ -14536,6 +14540,42 @@ export function createMotionBatchManager(options?: CreateMotionBatchManagerOptio
           if (changed) {
             await writeJsonFileAtomic(timelinePath, liveTimeline);
           }
+
+          // v5.0.8: Atomically persist cryptographic animation fingerprint sidecar(s)
+          const motionEngineDir = path.dirname(MOTION_ENGINE_SCRIPT);
+          const tlRec = liveTimeline as Record<string, unknown>;
+          let brandCfgForFp: { motionThemeId?: string | null; visualMoodPreset?: string | null; culturalMotif?: string | null } | null = null;
+          try {
+            const bCfg = await readProjectBrandConfig(BRAND_STORE_CTX, rawSlug);
+            brandCfgForFp = bCfg.config ?? null;
+          } catch {
+            brandCfgForFp = null;
+          }
+          const visualCtx = {
+            motionThemeId: String(tlRec.motionThemeId ?? brandCfgForFp?.motionThemeId ?? '').trim() || null,
+            visualMoodPreset: String(tlRec.visualMoodPreset ?? brandCfgForFp?.visualMoodPreset ?? '').trim() || null,
+            culturalMotif: String(tlRec.culturalMotif ?? brandCfgForFp?.culturalMotif ?? '').trim() || null,
+            atmosphereFxMode: String(tlRec.atmosphereFxMode ?? '').trim() || null,
+          };
+          for (let i = 0; i < liveScenes.length; i++) {
+            const sc = liveScenes[i];
+            if (!sc || sc.mediaType !== 'motion_graphic') continue;
+            const orderNum = Number(sc.orderNumber) || i + 1;
+            const scIdStr = String(sc.id || '').trim();
+            const renderedMatch = renderedList.find(
+              (r) => (r.id && String(r.id) === scIdStr) || r.orderNumber === orderNum
+            );
+            if (renderedMatch && renderedMatch.renderedPath) {
+              await writeSceneAnimationFingerprintSidecar({
+                projectDir,
+                motionEngineDir,
+                scene: sc,
+                sceneIndex: i,
+                projectVisualContext: visualCtx,
+                renderedPath: renderedMatch.renderedPath,
+              }).catch(() => undefined);
+            }
+          }
         });
 
         return renderedList
@@ -26230,6 +26270,42 @@ ZORUNLU ÇIKTI: Yalnızca geçerli JSON dizisi dön:
         if (changed) {
           await writeJsonFileAtomic(timelinePath, liveTimeline);
         }
+
+        // v5.0.8: Atomically persist cryptographic animation fingerprint sidecar(s)
+        const motionEngineDir = path.dirname(MOTION_ENGINE_SCRIPT);
+        const tlRec = liveTimeline as Record<string, unknown>;
+        let brandCfgForFp: { motionThemeId?: string | null; visualMoodPreset?: string | null; culturalMotif?: string | null } | null = null;
+        try {
+          const bCfg = await readProjectBrandConfig(BRAND_STORE_CTX, rawSlug);
+          brandCfgForFp = bCfg.config ?? null;
+        } catch {
+          brandCfgForFp = null;
+        }
+        const visualCtx = {
+          motionThemeId: String(tlRec.motionThemeId ?? brandCfgForFp?.motionThemeId ?? '').trim() || null,
+          visualMoodPreset: String(tlRec.visualMoodPreset ?? brandCfgForFp?.visualMoodPreset ?? '').trim() || null,
+          culturalMotif: String(tlRec.culturalMotif ?? brandCfgForFp?.culturalMotif ?? '').trim() || null,
+          atmosphereFxMode: String(tlRec.atmosphereFxMode ?? '').trim() || null,
+        };
+        for (let i = 0; i < liveScenes.length; i++) {
+          const sc = liveScenes[i];
+          if (!sc || sc.mediaType !== 'motion_graphic') continue;
+          const orderNum = Number(sc.orderNumber) || i + 1;
+          const scIdStr = String(sc.id || '').trim();
+          const renderedMatch = workerRenderedList.find(
+            (r) => (r.id && String(r.id) === scIdStr) || r.orderNumber === orderNum
+          );
+          if (renderedMatch && renderedMatch.renderedPath) {
+            await writeSceneAnimationFingerprintSidecar({
+              projectDir,
+              motionEngineDir,
+              scene: sc,
+              sceneIndex: i,
+              projectVisualContext: visualCtx,
+              renderedPath: renderedMatch.renderedPath,
+            }).catch(() => undefined);
+          }
+        }
       });
 
       const renderedScenes = workerRenderedList
@@ -26369,6 +26445,53 @@ ZORUNLU ÇIKTI: Yalnızca geçerli JSON dizisi dön:
       ok: true,
       job: motionBatchManager.getStatus(rawSlug),
     });
+  });
+
+  // v5.0.8: Cryptographic fail-safe animation fingerprint status for incremental refresh
+  app.get('/api/projects/:slug/animations/fingerprint-status', async (req: Request, res: Response) => {
+    try {
+      const rawSlug = String(req.params.slug || '').trim();
+      if (!isValidProjectSlug(rawSlug)) {
+        res.status(400).json({ error: 'Geçersiz proje slug değeri (path traversal engellendi).' });
+        return;
+      }
+      const projectDir = resolveSafePathWithin(PROJECTS_ROOT, rawSlug);
+      if (!projectDir || !fs.existsSync(projectDir)) {
+        res.status(404).json({ error: `Proje klasörü bulunamadı: projects/${rawSlug}` });
+        return;
+      }
+      const timelinePath = resolveSafePathWithin(projectDir, 'timeline.json');
+      if (!timelinePath || !fs.existsSync(timelinePath)) {
+        res.json({
+          ok: true,
+          projectSlug: rawSlug,
+          total: 0,
+          changedCount: 0,
+          upToDateCount: 0,
+          scenes: [],
+        });
+        return;
+      }
+      const timelineObj = await readJsonWithRetry<Record<string, unknown>>(timelinePath);
+      let brandCfg: { motionThemeId?: string | null; visualMoodPreset?: string | null; culturalMotif?: string | null } | null = null;
+      try {
+        const bRes = await readProjectBrandConfig(BRAND_STORE_CTX, rawSlug);
+        brandCfg = bRes.config ?? null;
+      } catch {
+        brandCfg = null;
+      }
+      const summary = await evaluateProjectAnimationsFingerprintStatus({
+        projectSlug: rawSlug,
+        projectDir,
+        motionEngineDir: path.dirname(MOTION_ENGINE_SCRIPT),
+        timeline: timelineObj,
+        brandConfig: brandCfg,
+      });
+      res.json(summary);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Animasyon parmak izi durumu okunamadı.';
+      res.status(500).json({ error: msg });
+    }
   });
 
   app.post('/api/projects/:slug/motion-batch-cancel', (req: Request, res: Response) => {
@@ -28495,7 +28618,17 @@ ZORUNLU ÇIKTI: Yalnızca geçerli JSON dizisi dön:
         resolvedAmbienceAudioEnabled ? 'on' : 'off',
         resolvedMicroSfxEnabled ? '--enable-micro-sfx' : '--disable-micro-sfx',
       ];
-      if (body.cpu === true) pyArgs.push('--cpu');
+      const rawEncoderMode = String(
+        (body as { videoEncoderMode?: unknown }).videoEncoderMode ??
+          (body.timeline && typeof body.timeline === 'object'
+            ? (body.timeline as Record<string, unknown>).videoEncoderMode
+            : undefined) ??
+          'auto'
+      )
+        .trim()
+        .toLowerCase();
+      const forceCpuFromMode = body.cpu === true || rawEncoderMode === 'cpu';
+      if (forceCpuFromMode) pyArgs.push('--cpu');
       if (body.noSfx === true) pyArgs.push('--no-sfx');
       if (body.noAiAudio === true) pyArgs.push('--no-ai-audio');
       if (body.resume === true) pyArgs.push('--resume');
@@ -31595,7 +31728,9 @@ ZORUNLU ÇIKTI: Yalnızca geçerli JSON dizisi dön:
         };
       }
 
-      const result = await interpretDirectorCommand({ command, llmInvoker });
+      const sfxEntries = await scanSfxLibraryFiles(SFX_LIBRARY_DIR).catch(() => []);
+      const availableSfxFiles = sfxEntries.map((item) => item.relPath);
+      const result = await interpretDirectorCommand({ command, llmInvoker, availableSfxFiles });
       res.json({
         ok: true,
         ...result,
@@ -33434,11 +33569,12 @@ ZORUNLU ÇIKTI: Yalnızca geçerli JSON dizisi dön:
 
   app.get('/api/sfx/status', async (_req: Request, res: Response) => {
     try {
-      const [ambienceStatus, microSfx] = await Promise.all([
+      const [ambienceStatus, microSfx, userDefaults] = await Promise.all([
         scanAmbienceStatus(),
         scanMicroSfxStatus(),
+        readUserSfxDefaults(SFX_LIBRARY_DIR),
       ]);
-      res.json({ ...ambienceStatus, microSfx });
+      res.json({ ...ambienceStatus, microSfx, userDefaults });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'SFX kütüphane durumu okunamadı.';
       res.status(500).json({ error: msg });
@@ -33596,9 +33732,10 @@ ZORUNLU ÇIKTI: Yalnızca geçerli JSON dizisi dön:
 
   app.get('/api/sfx-library/status', async (_req: Request, res: Response) => {
     try {
-      const [status, ambienceStatus] = await Promise.all([
+      const [status, ambienceStatus, userDefaults] = await Promise.all([
         scanSfxLibraryStatus(),
         scanAmbienceStatus(),
+        readUserSfxDefaults(SFX_LIBRARY_DIR),
       ]);
       res.json({
         ok: status.ok,
@@ -33607,6 +33744,7 @@ ZORUNLU ÇIKTI: Yalnızca geçerli JSON dizisi dön:
         totalFiles: status.totalFiles,
         categories: status.categories,
         ambienceStatus,
+        userDefaults,
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'SFX kütüphanesi durumu okunamadı.';
