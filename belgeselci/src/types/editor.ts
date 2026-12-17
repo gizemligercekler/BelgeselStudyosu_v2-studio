@@ -224,6 +224,30 @@ export interface ProjectAnimationsFingerprintResponse {
 
 export type AtmosphereFxMode = 'off' | 'subtle' | 'vivid';
 
+export type AtmosphereFxProfile =
+  | 'lightning'
+  | 'rain'
+  | 'smoke'
+  | 'embers'
+  | 'mist_wind'
+  | 'god_rays';
+
+export const ATMOSPHERE_FX_PROFILES: readonly AtmosphereFxProfile[] = [
+  'lightning',
+  'rain',
+  'smoke',
+  'embers',
+  'mist_wind',
+  'god_rays',
+] as const;
+
+export const MAX_SCENE_VISUAL_FX = 3;
+
+export type AtmosphereFxOverride =
+  | 'auto'
+  | 'none'
+  | AtmosphereFxProfile;
+
 export type AmbienceProfileId =
   | 'fire'
   | 'sea'
@@ -611,6 +635,8 @@ export interface GeneratedScenePlanItem extends TimingPlanEntry {
   cameraMotion?: CameraMotionType;
   stockQueries?: string[];
   motionSpec?: SceneMotionSpec;
+  plannedVisualFx?: AtmosphereFxProfile[];
+  plannedSfx?: string[];
   startSegIdx?: number;
   endSegIdx?: number;
   transcriptSnippet?: string;
@@ -752,6 +778,14 @@ export interface TimelineScene {
   candidatesUsed?: SceneUsedCandidateMeta[];
   /** Optional explicit atmosphere tag override (fire|sea|river|storm|wind|temple|crowd|none) */
   atmosphereTag?: string;
+  /** v5.0.9: Per-scene WYSIWYG Atmosfer VFX manual override ('auto' | 'none' | 6 cinema profiles) */
+  atmosphereFxOverride?: AtmosphereFxOverride;
+  /** v5.1.4: Aynı sahnede eşzamanlı üst üste bindirilebilen çoklu görsel efekt katmanları (maks. 3) */
+  atmosphereFxLayers?: AtmosphereFxProfile[];
+  /** v5.2.0: Sahne planlayıcısı/küratörün açıkça planladığı görsel efektler */
+  plannedVisualFx?: AtmosphereFxProfile[];
+  /** v5.2.0: Sahne planlayıcısı/küratörün açıkça planladığı gerçek ses efektleri */
+  plannedSfx?: string[];
   /** Canonical image path synced with `filename` for ai_image / stock_image scenes */
   imagePath?: string;
   /** Legacy/secondary path aliases explicitly cleared on media replacement to prevent ghost images */
@@ -769,6 +803,8 @@ export interface TimelineScene {
   sfxLocked?: boolean;
   /** v4.7.7: sfx-library/ içi göreli yol ile sahneye özel gerçek SFX ataması */
   customSfx?: SceneCustomSfxConfig | null;
+  /** v5.1.2: Aynı sahnede Katman 1'in (customSfx veya Oto SFX) üstüne eklenen eşzamanlı SFX katmanları (maks. 3) */
+  extraSfx?: SceneCustomSfxConfig[];
   /** v4.8.1: Sahne SFX ses seviyesi (-30..-4 dB; hem customSfx hem otomatik Event-SFX için) */
   sfxVolumeDb?: number | null;
   /** v4.8.4: Motion arka plan görseli diskteki animasyon MP4'ten en az 1 sn daha yeniyse true */
@@ -777,10 +813,14 @@ export interface TimelineScene {
   lightingMood?: SceneLightingMood;
 }
 
+export const MAX_SCENE_EXTRA_SFX = 3;
+
 export interface SceneCustomSfxConfig {
   path: string;
   label?: string;
   volumeDb?: number;
+  fadeInSec?: number;
+  fadeOutSec?: number;
 }
 
 export interface SfxLibraryEntryItem {
@@ -1269,7 +1309,11 @@ export type DirectorAction =
   | { type: 'open_modal'; value: 'script_architect' | 'quality_audit' | 'youtube_packager' }
   | { type: 'set_sfx_default_db'; path: string; volumeDb: number; labelTr?: string }
   | { type: 'batch_scene_sfx_db'; target: string; volumeDb: number; labelTr?: string }
-  | { type: 'batch_scene_sfx_mute'; target: string; mute: boolean; labelTr?: string };
+  | { type: 'batch_scene_sfx_mute'; target: string; mute: boolean; labelTr?: string }
+  | { type: 'batch_scene_sfx_remove'; target: string; labelTr?: string }
+  | { type: 'batch_scene_vfx_remove'; profile: AtmosphereFxProfile; labelTr?: string }
+  | { type: 'clear_all_project_sfx' }
+  | { type: 'clear_all_project_vfx' };
 
 export type PacingRadarAlertCode = 'hook_slow' | 'long_static_scene' | 'monotone_streak';
 

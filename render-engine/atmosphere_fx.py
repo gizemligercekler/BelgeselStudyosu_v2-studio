@@ -82,6 +82,15 @@ VISUAL_FX_PROFILES: tuple[str, ...] = (
     "sea",
     "river",
 )
+VALID_FX_OVERRIDE_PROFILES: tuple[str, ...] = (
+    "lightning",
+    "rain",
+    "smoke",
+    "embers",
+    "mist_wind",
+    "god_rays",
+)
+MAX_SCENE_VISUAL_FX_LAYERS: int = 3
 VALID_ATMOSPHERE_TAGS: frozenset[str] = frozenset(ALL_AMBIENCE_PROFILES) | frozenset({"none"})
 VALID_FX_INTENSITIES: tuple[str, ...] = ("off", "subtle", "vivid")
 
@@ -248,12 +257,12 @@ _CLASSIFIER_RULES: dict[str, tuple[tuple[re.Pattern[str], int], ...]] = {
         (re.compile(r"\b(market\w*|bazaar\w*|city|cities|crowd\w*|parliament\w*|agora|plaza|protest\w*)\b"), 3),
     ),
     "wind": (
-        (re.compile(r"\bantik\s+kalinti\w*\b"), 3),
-        (re.compile(r"\b(bozkir\w*|col(?:de|un|u|ler\w*|e|den)?|plato\w*|harabe\w*|ruzgar\w*)\b"), 3),
-        (re.compile(r"\b(steppe\w*|desert\w*|plateau\w*|mountain\w*|ruins?|wind(?:y|s)?)\b"), 3),
+        (re.compile(r"\b(bozkir\w*|col(?:de|un|u|ler\w*|e|den)?|plato\w*|ruzgar\w*)\b"), 3),
+        (re.compile(r"\b(steppe\w*|desert\w*|plateau\w*|mountain\w*|wind(?:y|s)?)\b"), 3),
         (re.compile(r"\bdag(?:i|da|dan|a|lar\w*|lik\w*|in)?\b"), 2),
         (re.compile(r"\btepe(?:si|de|ye|den|ler\w*|nin)?\b"), 2),
         (re.compile(r"\bkum(?:u|da|dan|lar\w*|sal\w*|firtina\w*)?\b"), 2),
+        (re.compile(r"\b(antik\s+kalinti\w*|harabe\w*|ruins?)\b"), 1),
     ),
 }
 
@@ -405,42 +414,156 @@ def _normalize_filename_tokens(raw_name: str) -> str:
     return cleaned
 
 
+_STOCK_PROVIDER_RE = re.compile(
+    r"(?:^|[^a-z0-9])(?:pexels|pixabay|wikimedia)(?:$|[^a-z0-9])",
+    re.IGNORECASE,
+)
+
+
+def is_stock_media_scene(scene: dict | None) -> bool:
+    """
+    v5.1.1 Stock Media Shield:
+    Returns True when the scene displays a real stock video/image (`stock_video`/`stock_image`)
+    or has Pexels/Pixabay/Wikimedia provenance in `candidatesUsed`, `videoClips`, or `filename`.
+    For stock scenes, unused planner `imagePrompt` and `stockQueries` MUST NEVER trigger
+    physical fire/water/nature atmosphere profiles.
+    """
+    for d in _iter_scene_dicts(scene):
+        for mt_key in ("mediaType", "media_type"):
+            mt = str(d.get(mt_key) or "").strip().lower()
+            if mt in ("stock_video", "stock_image"):
+                return True
+        cands = d.get("candidatesUsed")
+        if isinstance(cands, list):
+            for c in cands:
+                if not isinstance(c, dict):
+                    continue
+                probe = " ".join(
+                    str(c.get(k) or "")
+                    for k in ("source", "provider", "id", "filename", "sourceFile")
+                )
+                if probe and _STOCK_PROVIDER_RE.search(probe):
+                    return True
+        for vc_key in ("videoClips", "video_clips"):
+            clips = d.get(vc_key)
+            if isinstance(clips, list):
+                for clip in clips:
+                    if not isinstance(clip, dict):
+                        continue
+                    probe = " ".join(
+                        str(clip.get(k) or "")
+                        for k in ("source", "path", "sourceFile")
+                    )
+                    if probe and _STOCK_PROVIDER_RE.search(probe):
+                        return True
+        file_probe = " ".join(
+            str(d.get(k) or "")
+            for k in ("filename", "sourceFile", "file")
+        )
+        if file_probe and _STOCK_PROVIDER_RE.search(file_probe):
+            return True
+    return False
+
+
 def _collect_scene_text_buckets(scene: dict | None) -> tuple[str, str]:
     """
     Collects `(visual_text, narration_text)` from both parsed and raw scene dicts.
     Visual/prompt/title/filename cues take strict precedence over narration text.
+    v5.1.1: For `stock_video` / `stock_image` (or Pexels/Pixabay/Wikimedia) scenes,
+    unused `imagePrompt` / `visualPrompt` / `visualDescription` / `stockQueries` are
+    strictly ignored; only real chosen stock metadata (`candidatesUsed[].title`,
+    `videoClips`, filename) and `cleanTitle` are inspected.
     """
     visual_parts: list[str] = []
     narration_parts: list[str] = []
+    stock_scene = is_stock_media_scene(scene)
 
     for d in _iter_scene_dicts(scene):
-        for k in (
-            "visualPrompt",
-            "visual_prompt",
-            "imagePrompt",
-            "image_prompt",
-            "visualDescription",
-            "visual_description",
-            "stockQuery",
-            "stock_query",
-            "title",
-            "cleanTitle",
-            "clean_title",
-        ):
+        if not stock_scene:
+            for k in (
+                "visualPrompt",
+                "visual_prompt",
+                "imagePrompt",
+                "image_prompt",
+                "visualDescription",
+                "visual_description",
+                "stockQuery",
+                "stock_query",
+            ):
+                v = d.get(k)
+                if isinstance(v, str) and v.strip():
+                    visual_parts.append(v.strip())
+            sq = d.get("stockQueries")
+            if isinstance(sq, list):
+                for item in sq:
+                    if isinstance(item, str) and item.strip():
+                        visual_parts.append(item.strip())
+
+        for k in ("title", "cleanTitle", "clean_title"):
             v = d.get(k)
             if isinstance(v, str) and v.strip():
                 visual_parts.append(v.strip())
-        for fk in ("filename", "file", "label"):
+
+        cands = d.get("candidatesUsed")
+        if isinstance(cands, list):
+            for c in cands:
+                if not isinstance(c, dict):
+                    continue
+                ct = c.get("title")
+                if isinstance(ct, str) and ct.strip():
+                    visual_parts.append(ct.strip())
+                ctags = c.get("tags")
+                if isinstance(ctags, list):
+                    for tag in ctags:
+                        if isinstance(tag, str) and tag.strip():
+                            visual_parts.append(tag.strip())
+                for cfk in ("filename", "sourceFile"):
+                    cfv = c.get(cfk)
+                    if isinstance(cfv, str) and cfv.strip():
+                        tok = _normalize_filename_tokens(cfv)
+                        if tok:
+                            visual_parts.append(tok)
+
+        for vc_key in ("videoClips", "video_clips"):
+            clips = d.get(vc_key)
+            if isinstance(clips, list):
+                for clip in clips:
+                    if not isinstance(clip, dict):
+                        continue
+                    clt = clip.get("title")
+                    if isinstance(clt, str) and clt.strip():
+                        visual_parts.append(clt.strip())
+                    for clfk in ("path", "sourceFile"):
+                        clfv = clip.get(clfk)
+                        if isinstance(clfv, str) and clfv.strip():
+                            tok = _normalize_filename_tokens(clfv)
+                            if tok:
+                                visual_parts.append(tok)
+
+        mm = d.get("mediaMeta")
+        if isinstance(mm, dict):
+            for mk in ("title", "description", "category"):
+                mv = mm.get(mk)
+                if isinstance(mv, str) and mv.strip():
+                    visual_parts.append(mv.strip())
+            mtags = mm.get("tags")
+            if isinstance(mtags, list):
+                for tag in mtags:
+                    if isinstance(tag, str) and tag.strip():
+                        visual_parts.append(tag.strip())
+            mf = mm.get("filename")
+            if isinstance(mf, str) and mf.strip():
+                tok = _normalize_filename_tokens(mf)
+                if tok:
+                    visual_parts.append(tok)
+
+        for fk in ("filename", "sourceFile", "file", "label"):
             fv = d.get(fk)
             if isinstance(fv, str) and fv.strip():
                 tok = _normalize_filename_tokens(fv)
                 if tok:
                     visual_parts.append(tok)
-        sq = d.get("stockQueries")
-        if isinstance(sq, list):
-            for item in sq:
-                if isinstance(item, str) and item.strip():
-                    visual_parts.append(item.strip())
+
         for k in ("narration", "matchedExcerpt", "matched_excerpt", "transcriptSnippet", "transcript_snippet", "text"):
             v = d.get(k)
             if isinstance(v, str) and v.strip():
@@ -452,9 +575,144 @@ def _collect_scene_text_buckets(scene: dict | None) -> tuple[str, str]:
     )
 
 
+def get_scene_atmosphere_fx_override(scene: dict | None) -> str:
+    """
+    v5.0.9: Extracts the explicit per-scene `atmosphereFxOverride` directive with strict precedence.
+    Returns:
+      - `'none'` when explicitly disabled (`'none'` or `'off'`)
+      - One of `VALID_FX_OVERRIDE_PROFILES` (`lightning|rain|smoke|embers|mist_wind|god_rays`) when manually forced
+      - `'auto'` otherwise (defer to automatic classification).
+    """
+    for d in _iter_scene_dicts(scene):
+        for key in ("atmosphereFxOverride", "atmosphere_fx_override"):
+            raw = d.get(key)
+            if isinstance(raw, str) and raw.strip():
+                norm = normalize_tr_ascii(raw.strip())
+                if norm in ("none", "off"):
+                    return "none"
+                if norm in VALID_FX_OVERRIDE_PROFILES:
+                    return norm
+                if norm == "auto":
+                    return "auto"
+    return "auto"
+
+
+def get_scene_atmosphere_fx_layers(scene: dict | None) -> list[str] | None:
+    """
+    v5.1.4: Extracts explicit multi-layer `atmosphereFxLayers` (`list[str]`, max 3 valid `VISUAL_FX_PROFILES`).
+    Returns:
+      - `list[str]` (possibly empty `[]` if explicitly set empty) when `atmosphereFxLayers` key is present as a list/tuple
+      - `None` when not present (defer to `atmosphereFxOverride` / auto-classification).
+    """
+    for d in _iter_scene_dicts(scene):
+        for key in ("atmosphereFxLayers", "atmosphere_fx_layers"):
+            raw = d.get(key)
+            if isinstance(raw, (list, tuple)):
+                cleaned: list[str] = []
+                seen: set[str] = set()
+                for item in raw:
+                    if not isinstance(item, str) or not item.strip():
+                        continue
+                    norm = normalize_tr_ascii(item.strip())
+                    if norm not in VISUAL_FX_PROFILES or norm in seen:
+                        continue
+                    seen.add(norm)
+                    cleaned.append(norm)
+                    if len(cleaned) >= MAX_SCENE_VISUAL_FX_LAYERS:
+                        break
+                return cleaned
+    return None
+
+
+def get_scene_planned_visual_fx(scene: dict | None) -> list[str]:
+    """
+    v5.2.0: Extracts explicit `plannedVisualFx` / `planned_visual_fx` profiles (max 3).
+    """
+    for d in _iter_scene_dicts(scene):
+        for key in ("plannedVisualFx", "planned_visual_fx"):
+            raw = d.get(key)
+            if isinstance(raw, (list, tuple)):
+                cleaned: list[str] = []
+                seen: set[str] = set()
+                for item in raw:
+                    if not isinstance(item, str) or not item.strip():
+                        continue
+                    norm = normalize_tr_ascii(item.strip())
+                    if norm not in VISUAL_FX_PROFILES or norm in seen:
+                        continue
+                    seen.add(norm)
+                    cleaned.append(norm)
+                    if len(cleaned) >= MAX_SCENE_VISUAL_FX_LAYERS:
+                        break
+                return cleaned
+    return []
+
+
+def resolve_scene_atmosphere_fx_profiles(
+    scene: dict | None,
+    intensity: str = "subtle",
+    strict_planned_only: bool = True,
+) -> list[str]:
+    """
+    v5.2.0: Resolves ALL simultaneous visual Atmosphere VFX profiles (max 3) for a scene.
+    Strict priority (`strict_planned_only=True` default):
+      1. Global `intensity == 'off'` -> `[]`
+      2. Excluded infographic/custom HTML/brand template -> `[]`
+      3. Non-empty `atmosphereFxLayers` -> deduplicated valid `VISUAL_FX_PROFILES` (max 3)
+      4. `atmosphereFxOverride == 'none' | 'off'` (with no layers) -> `[]` (blocks all auto-detection)
+      5. `atmosphereFxOverride` in 6 cinema profiles -> `[override]`
+      6. Explicit `plannedVisualFx` -> deduplicated valid profiles (max 3)
+      7. If `strict_planned_only` is True -> `[]` (never guess from prompt/narration/theme!)
+      8. Otherwise (opt-in `strict_planned_only=False`) -> `[classify_scene_atmosphere(scene)]`.
+    """
+    if normalize_fx_intensity(intensity) == "off":
+        return []
+    if not isinstance(scene, dict):
+        return []
+    if is_excluded_atmosphere_scene(scene):
+        return []
+
+    layers = get_scene_atmosphere_fx_layers(scene)
+    if layers:
+        return layers
+
+    override = get_scene_atmosphere_fx_override(scene)
+    if override == "none":
+        return []
+    if override in VALID_FX_OVERRIDE_PROFILES:
+        return [override]
+
+    planned = get_scene_planned_visual_fx(scene)
+    if planned:
+        return planned
+
+    if strict_planned_only:
+        return []
+
+    prof = classify_scene_atmosphere(scene)
+    return [prof] if prof in VISUAL_FX_PROFILES else []
+
+
+def resolve_scene_atmosphere_fx_profile(
+    scene: dict | None,
+    global_mode: str = "subtle",
+    strict_planned_only: bool = True,
+) -> str | None:
+    """
+    v5.0.9 + v5.2.0 backward-compatible primary visual Atmosphere VFX profile resolver.
+    Returns the primary (first) profile from `resolve_scene_atmosphere_fx_profiles`, or `None`.
+    """
+    profiles = resolve_scene_atmosphere_fx_profiles(
+        scene,
+        intensity=global_mode,
+        strict_planned_only=strict_planned_only,
+    )
+    return profiles[0] if profiles else None
+
+
 def classify_scene_atmosphere(scene: dict | None) -> str:
     """
-    Universal 0-LLM deterministic atmosphere classifier (v5.0.1 strict visual-first + negative shield).
+    Universal 0-LLM deterministic atmosphere classifier (v5.1.4 multi-layer + v5.0.9 override + v5.0.1 strict visual-first + negative shield).
     Returns one of:
       `'lightning' | 'rain' | 'smoke' | 'embers' | 'mist_wind' | 'god_rays' |
        'fire' | 'sea' | 'river' | 'storm' | 'wind' | 'temple' | 'crowd' | 'none'`.
@@ -464,6 +722,17 @@ def classify_scene_atmosphere(scene: dict | None) -> str:
 
     if is_excluded_atmosphere_scene(scene):
         return "none"
+
+    # 0) v5.1.4 multi-layer & v5.0.9 strict per-scene manual override precedence
+    layers = get_scene_atmosphere_fx_layers(scene)
+    if layers:
+        return layers[0]
+
+    override = get_scene_atmosphere_fx_override(scene)
+    if override == "none":
+        return "none"
+    if override in VALID_FX_OVERRIDE_PROFILES:
+        return override
 
     visual_text, narration_text = _collect_scene_text_buckets(scene)
     combined_text = f"{visual_text} {narration_text}".strip()

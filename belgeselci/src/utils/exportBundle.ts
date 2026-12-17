@@ -1,6 +1,9 @@
 import JSZip from 'jszip';
 import {
+  ATMOSPHERE_FX_PROFILES,
   AtmosphereFxMode,
+  AtmosphereFxOverride,
+  AtmosphereFxProfile,
   BrandPackagingConfig,
   BuiltinMotionTemplate,
   CameraMotionType,
@@ -16,6 +19,8 @@ import {
   FIXED_DISSOLVE_SEC,
   KineticSubtitleMode,
   KineticSubtitleSceneOverride,
+  MAX_SCENE_EXTRA_SFX,
+  MAX_SCENE_VISUAL_FX,
   RealSfxConfig,
   SceneAssetStatus,
   SceneCustomSfxConfig,
@@ -101,6 +106,8 @@ export interface ExportTimelinePayload {
     mediaType?: SceneMediaType;
     cameraMotion?: CameraMotionType;
     lightingMood?: SceneLightingMood;
+    atmosphereFxOverride?: AtmosphereFxOverride;
+    atmosphereFxLayers?: AtmosphereFxProfile[];
     videoClips?: SceneVideoClip[];
     candidatesUsed?: SceneUsedCandidateMeta[];
     videoFitMode?: VideoFitMode;
@@ -118,6 +125,7 @@ export interface ExportTimelinePayload {
     muteAutoSfx?: boolean;
     sfxLocked?: boolean;
     customSfx?: SceneCustomSfxConfig | null;
+    extraSfx?: SceneCustomSfxConfig[];
     sfxVolumeDb?: number | null;
   }>;
 }
@@ -558,6 +566,25 @@ export function buildTimelineJson(
         mediaType: resolvedMediaType,
         cameraMotion: resolveSceneCameraMotion(sc),
         ...(sc.lightingMood ? { lightingMood: sc.lightingMood } : {}),
+        ...(sc.atmosphereFxOverride && sc.atmosphereFxOverride !== 'auto'
+          ? { atmosphereFxOverride: sc.atmosphereFxOverride }
+          : {}),
+        ...(() => {
+          if (!Array.isArray(sc.atmosphereFxLayers) || sc.atmosphereFxLayers.length === 0) return {};
+          const validSet = new Set<string>(ATMOSPHERE_FX_PROFILES);
+          const seen = new Set<AtmosphereFxProfile>();
+          const validLayers: AtmosphereFxProfile[] = [];
+          for (const rawProf of sc.atmosphereFxLayers) {
+            const norm = String(rawProf || '').trim().toLowerCase();
+            if (!validSet.has(norm)) continue;
+            const prof = norm as AtmosphereFxProfile;
+            if (seen.has(prof)) continue;
+            seen.add(prof);
+            validLayers.push(prof);
+            if (validLayers.length >= MAX_SCENE_VISUAL_FX) break;
+          }
+          return validLayers.length > 0 ? { atmosphereFxLayers: validLayers } : {};
+        })(),
         ...(motionTemplate ? { motionTemplate } : {}),
         ...(chMeta
           ? {
@@ -609,6 +636,46 @@ export function buildTimelineJson(
               },
             }
           : {}),
+        ...(() => {
+          if (!Array.isArray(sc.extraSfx) || sc.extraSfx.length === 0) return {};
+          const seen = new Set<string>();
+          const validExtra: SceneCustomSfxConfig[] = [];
+          for (const rawItem of sc.extraSfx) {
+            if (!rawItem || typeof rawItem.path !== 'string') continue;
+            const cleanPath = rawItem.path.trim();
+            if (!cleanPath) continue;
+            const dedupKey = cleanPath.replace(/\\/g, '/').toLowerCase();
+            if (seen.has(dedupKey)) continue;
+            seen.add(dedupKey);
+            const normalizedItem: SceneCustomSfxConfig = {
+              path: cleanPath,
+              ...(typeof rawItem.label === 'string' && rawItem.label.trim()
+                ? { label: rawItem.label.trim() }
+                : {}),
+              ...(typeof rawItem.volumeDb === 'number' && Number.isFinite(rawItem.volumeDb)
+                ? {
+                    volumeDb: Math.max(
+                      -40,
+                      Math.min(0, Math.round(rawItem.volumeDb * 10) / 10)
+                    ),
+                  }
+                : {}),
+              ...(typeof rawItem.fadeInSec === 'number' &&
+              Number.isFinite(rawItem.fadeInSec) &&
+              rawItem.fadeInSec >= 0
+                ? { fadeInSec: Math.round(rawItem.fadeInSec * 100) / 100 }
+                : {}),
+              ...(typeof rawItem.fadeOutSec === 'number' &&
+              Number.isFinite(rawItem.fadeOutSec) &&
+              rawItem.fadeOutSec >= 0
+                ? { fadeOutSec: Math.round(rawItem.fadeOutSec * 100) / 100 }
+                : {}),
+            };
+            validExtra.push(normalizedItem);
+            if (validExtra.length >= MAX_SCENE_EXTRA_SFX) break;
+          }
+          return validExtra.length > 0 ? { extraSfx: validExtra } : {};
+        })(),
       };
     }),
   };

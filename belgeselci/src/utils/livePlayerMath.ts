@@ -3,8 +3,17 @@
  * Kept DOM-free so both the React cinema player and automated Node/TS tests share one source of truth.
  */
 
-import type { ChapterTitleEntry, RealSfxEvent, TimelineScene, TranscriptSegment } from '../types/editor';
+import {
+  MAX_SCENE_EXTRA_SFX,
+  type AutoSfxPlanPreviewItem,
+  type BrandMusicTrackInfo,
+  type ChapterTitleEntry,
+  type RealSfxEvent,
+  type TimelineScene,
+  type TranscriptSegment,
+} from '../types/editor';
 import { lookupUserSfxDefaultDbForRealSfx } from './sfxMatcher';
+import { resolveEffectiveSceneSfxPath } from './sfxPlanner';
 
 export interface LiveSubtitleCue {
   id: number;
@@ -25,6 +34,13 @@ export interface ActiveSceneSnapshot {
   dissolveAlpha: number;
 }
 
+export interface SceneJumpTarget {
+  targetIndex: number;
+  orderNumber: number;
+  seekSec: number;
+  scene: TimelineScene;
+}
+
 export interface EffectiveLiveSfxPlan {
   active: boolean;
   source: 'custom' | 'auto' | 'muted' | 'none';
@@ -35,6 +51,29 @@ export interface EffectiveLiveSfxPlan {
   linearGain: number;
   fadeInSec: number;
   fadeOutSec: number;
+}
+
+export interface EffectiveLiveSfxTrack {
+  key: string;
+  layer: 'primary' | 'extra';
+  extraIndex?: number;
+  source: 'custom' | 'auto' | 'extra';
+  filePath: string;
+  previewUrl: string;
+  label: string;
+  categoryId?: string;
+  volumeDb: number;
+  linearGain: number;
+  fadeInSec: number;
+  fadeOutSec: number;
+}
+
+export interface ResolveSceneLiveSfxListParams {
+  scene: TimelineScene | undefined | null;
+  sceneIndex: number;
+  matchedRealSfxByIndex: Map<number, RealSfxEvent>;
+  userDefaults?: Record<string, number> | null;
+  autoSfxMatch?: AutoSfxPlanPreviewItem | null;
 }
 
 /**
@@ -191,6 +230,66 @@ export function findActiveSceneAtTime(
 }
 
 /**
+ * v5.2.1: Resolves a safe jump target (`targetIndex`, `orderNumber`, `seekSec`, `scene`) for any scene index.
+ * Adds `+0.02s` inside the scene start so boundary floating-point rounding never snaps back to the previous scene,
+ * while guaranteeing `seekSec` never exceeds the scene's `endSec` (even on ultra-short scenes).
+ */
+export function resolveSceneJumpByIndex(
+  scenes: TimelineScene[],
+  targetIndex: number
+): SceneJumpTarget | null {
+  if (!Array.isArray(scenes) || scenes.length === 0) return null;
+  if (!Number.isInteger(targetIndex) || targetIndex < 0 || targetIndex >= scenes.length) return null;
+  const targetScene = scenes[targetIndex];
+  if (!targetScene) return null;
+
+  const rawStart = Number.isFinite(targetScene.startSec) ? Math.max(0, targetScene.startSec) : 0;
+  const rawEnd =
+    Number.isFinite(targetScene.endSec) && targetScene.endSec > rawStart
+      ? targetScene.endSec
+      : Number.isFinite(targetScene.durationSec) && targetScene.durationSec > 0
+        ? rawStart + targetScene.durationSec
+        : rawStart;
+  const span = Math.max(0, rawEnd - rawStart);
+  const desired = Math.max(0, rawStart + 0.02);
+  const seekSec =
+    rawEnd > rawStart
+      ? desired < rawEnd
+        ? desired
+        : Math.max(rawStart, rawStart + span * 0.5)
+      : rawStart;
+
+  const orderNumber =
+    typeof targetScene.orderNumber === 'number' && Number.isFinite(targetScene.orderNumber)
+      ? targetScene.orderNumber
+      : targetIndex + 1;
+
+  return {
+    targetIndex,
+    orderNumber,
+    seekSec,
+    scene: targetScene,
+  };
+}
+
+/**
+ * v5.2.1: Resolves the previous or next scene jump target from `currentIndex`.
+ * Returns `null` at boundaries (first scene + `prev`, last scene + `next`) or on empty timelines.
+ */
+export function resolveAdjacentSceneJumpTarget(
+  scenes: TimelineScene[],
+  currentIndex: number,
+  direction: 'prev' | 'next'
+): SceneJumpTarget | null {
+  if (!Array.isArray(scenes) || scenes.length === 0) return null;
+  if (!Number.isInteger(currentIndex)) return null;
+  if (direction === 'prev' && currentIndex <= 0) return null;
+  if (direction === 'next' && currentIndex >= scenes.length - 1) return null;
+  const nextIndex = direction === 'prev' ? currentIndex - 1 : currentIndex + 1;
+  return resolveSceneJumpByIndex(scenes, nextIndex);
+}
+
+/**
  * Computes a smooth GPU-composited CSS Ken Burns transform for still-image scenes.
  */
 export function computeKenBurnsCssTransform(
@@ -264,22 +363,30 @@ export function findActiveChapterAtTime(
 }
 
 /**
- * Resolves the exact live SFX playback plan for a scene honoring:
+ * v5.1.0: Resolves the exact live SFX playback plan for a scene (100% WYSIWYG with `SceneSfxPopover`):
  *  1) `scene.muteAutoSfx` -> silent (`muted`)
  *  2) `scene.customSfx` -> user-pinned SFX file with `scene.sfxVolumeDb` > `userDefaults` > `scene.customSfx.volumeDb` > `-16 dB`
- *  3) `matchedRealSfxByIndex.get(sceneIndex)` -> auto-matched real SFX with `scene.sfxVolumeDb` > `userDefaults` > `event.volumeDb`
+ *  3) `matchedRealSfxByIndex.get(sceneIndex)` (realSfxConfig, skipped when `sfxLocked`) -> `scene.sfxVolumeDb` > `userDefaults` > `event.volumeDb`
+ *  4) `autoSfxMatch` (the `Oto: Yağmur / Sağanak` badge shown on the scene card) -> `scene.sfxVolumeDb` > `userDefaults` > `defaultVolumeDb` > `-14 dB`
  */
 export function resolveSceneEffectiveLiveSfx(
   scene: TimelineScene | undefined | null,
   sceneIndex: number,
   matchedRealSfxByIndex: Map<number, RealSfxEvent>,
-  userDefaults?: Record<string, number> | null
+  userDefaults?: Record<string, number> | null,
+  autoSfxMatch?: AutoSfxPlanPreviewItem | null
 ): EffectiveLiveSfxPlan {
-  if (!scene) {
-    return { active: false, source: 'none', volumeDb: -60, linearGain: 0, fadeInSec: 0.25, fadeOutSec: 0.45 };
-  }
-  if (scene.muteAutoSfx) {
-    return { active: false, source: 'muted', volumeDb: -60, linearGain: 0, fadeInSec: 0.25, fadeOutSec: 0.45 };
+  const none: EffectiveLiveSfxPlan = {
+    active: false,
+    source: 'none',
+    volumeDb: -60,
+    linearGain: 0,
+    fadeInSec: 0.25,
+    fadeOutSec: 0.45,
+  };
+  if (!scene) return none;
+  if (scene.muteAutoSfx === true) {
+    return { ...none, source: 'muted' };
   }
 
   const sceneOverrideDb =
@@ -308,7 +415,7 @@ export function resolveSceneEffectiveLiveSfx(
     };
   }
 
-  const autoEv = matchedRealSfxByIndex.get(sceneIndex);
+  const autoEv = scene.sfxLocked === true ? undefined : matchedRealSfxByIndex.get(sceneIndex);
   if (autoEv && (autoEv.relPath || autoEv.filePath)) {
     const relOrPath = autoEv.relPath || autoEv.filePath;
     const baseName = autoEv.fileName || relOrPath.split(/[\\/]/).pop() || relOrPath;
@@ -327,7 +434,228 @@ export function resolveSceneEffectiveLiveSfx(
     };
   }
 
-  return { active: false, source: 'none', volumeDb: -60, linearGain: 0, fadeInSec: 0.25, fadeOutSec: 0.45 };
+  // v5.1.0: the scene-card auto badge (`Oto: Yağmur / Sağanak`) is playable too.
+  const autoRel = autoSfxMatch && autoSfxMatch.kind !== 'none' ? String(autoSfxMatch.relPath || '').trim() : '';
+  if (autoRel && autoSfxMatch) {
+    const effPath = resolveEffectiveSceneSfxPath(scene, autoSfxMatch);
+    if (effPath) {
+      const baseName = autoSfxMatch.fileName || effPath.split(/[\\/]/).pop() || effPath;
+      const userDefDb = lookupUserSfxDefaultDbForRealSfx(userDefaults, effPath, baseName);
+      const defDb =
+        typeof autoSfxMatch.defaultVolumeDb === 'number' && Number.isFinite(autoSfxMatch.defaultVolumeDb)
+          ? autoSfxMatch.defaultVolumeDb
+          : undefined;
+      const volDb = sceneOverrideDb ?? userDefDb ?? defDb ?? -14;
+      return {
+        active: true,
+        source: 'auto',
+        filePath: effPath,
+        label: autoSfxMatch.labelTr || autoSfxMatch.concept || baseName,
+        volumeDb: volDb,
+        linearGain: dbToLinearGain(volDb),
+        fadeInSec: 0.35,
+        fadeOutSec: 0.7,
+      };
+    }
+  }
+
+  return none;
+}
+
+function buildLiveSfxPreviewUrl(relPath: string): string {
+  const clean = String(relPath || '').trim();
+  return `/api/sfx-preview?path=${encodeURIComponent(clean)}`;
+}
+
+function normalizeLiveSfxPathKey(raw?: string | null): string {
+  return String(raw || '')
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\/+/, '')
+    .toLowerCase();
+}
+
+/**
+ * v5.1.2: Multi-SFX resolver for the Live Studio Player.
+ * Returns ALL simultaneous SFX tracks for a scene:
+ *  - Layer 1 (primary): 100% identical priority to `resolveSceneEffectiveLiveSfx` (`muteAutoSfx: true` skips Layer 1)
+ *  - Extra layers (`scene.extraSfx`, up to 3): ALWAYS layered simultaneously on top (even when Layer 1 is auto/custom or muted)
+ */
+export function resolveSceneEffectiveLiveSfxList(
+  params: ResolveSceneLiveSfxListParams
+): EffectiveLiveSfxTrack[] {
+  const { scene, sceneIndex, matchedRealSfxByIndex, userDefaults, autoSfxMatch } = params;
+  if (!scene) return [];
+
+  const tracks: EffectiveLiveSfxTrack[] = [];
+  const seenKeys = new Set<string>();
+
+  const primary = resolveSceneEffectiveLiveSfx(
+    scene,
+    sceneIndex,
+    matchedRealSfxByIndex,
+    userDefaults,
+    autoSfxMatch
+  );
+  if (primary.active && primary.filePath) {
+    const cleanPrimaryPath = primary.filePath.trim();
+    const baseName = cleanPrimaryPath.split(/[\\/]/).pop() || cleanPrimaryPath;
+    seenKeys.add(normalizeLiveSfxPathKey(cleanPrimaryPath));
+    tracks.push({
+      key: `primary:${cleanPrimaryPath}`,
+      layer: 'primary',
+      source: primary.source === 'custom' ? 'custom' : 'auto',
+      filePath: cleanPrimaryPath,
+      previewUrl: buildLiveSfxPreviewUrl(cleanPrimaryPath),
+      label: primary.label || baseName,
+      categoryId: primary.categoryId,
+      volumeDb: primary.volumeDb,
+      linearGain: primary.linearGain,
+      fadeInSec: primary.fadeInSec,
+      fadeOutSec: primary.fadeOutSec,
+    });
+  }
+
+  if (Array.isArray(scene.extraSfx) && scene.extraSfx.length > 0) {
+    let addedExtra = 0;
+    for (let extraIdx = 0; extraIdx < scene.extraSfx.length; extraIdx += 1) {
+      if (addedExtra >= MAX_SCENE_EXTRA_SFX) break;
+      const item = scene.extraSfx[extraIdx];
+      if (!item || typeof item.path !== 'string') continue;
+      const cleanPath = item.path.trim();
+      if (!cleanPath) continue;
+      const dedupKey = normalizeLiveSfxPathKey(cleanPath);
+      if (!dedupKey || seenKeys.has(dedupKey)) continue;
+      seenKeys.add(dedupKey);
+
+      const baseName = cleanPath.split(/[\\/]/).pop() || cleanPath;
+      const explicitDb =
+        typeof item.volumeDb === 'number' && Number.isFinite(item.volumeDb)
+          ? item.volumeDb
+          : undefined;
+      const userDefDb = lookupUserSfxDefaultDbForRealSfx(userDefaults, cleanPath, baseName);
+      const rawVolDb = explicitDb ?? userDefDb ?? -18;
+      const volDb = Math.max(-40, Math.min(0, rawVolDb));
+      const fadeInSec =
+        typeof item.fadeInSec === 'number' && Number.isFinite(item.fadeInSec) && item.fadeInSec >= 0.02
+          ? item.fadeInSec
+          : 0.25;
+      const fadeOutSec =
+        typeof item.fadeOutSec === 'number' && Number.isFinite(item.fadeOutSec) && item.fadeOutSec >= 0.05
+          ? item.fadeOutSec
+          : 0.55;
+
+      tracks.push({
+        key: `extra:${extraIdx}:${cleanPath}`,
+        layer: 'extra',
+        extraIndex: extraIdx,
+        source: 'extra',
+        filePath: cleanPath,
+        previewUrl: buildLiveSfxPreviewUrl(cleanPath),
+        label: (typeof item.label === 'string' && item.label.trim()) || baseName,
+        volumeDb: volDb,
+        linearGain: dbToLinearGain(volDb),
+        fadeInSec,
+        fadeOutSec,
+      });
+      addedExtra += 1;
+    }
+  }
+
+  return tracks;
+}
+
+// ---------------------------------------------------------------------------
+// v5.1.0 Unified Live Studio Player — selectable layer state (preview only, never touches timeline.json)
+// ---------------------------------------------------------------------------
+
+export type LiveLayerKey = 'music' | 'sfx' | 'vfx' | 'animations' | 'chapters' | 'subtitles';
+export type LiveLayerState = Record<LiveLayerKey, boolean>;
+
+export const LIVE_LAYER_KEYS: readonly LiveLayerKey[] = [
+  'music',
+  'sfx',
+  'vfx',
+  'animations',
+  'chapters',
+  'subtitles',
+] as const;
+
+export const LIVE_LAYERS_STORAGE_KEY = 'belgesel.liveStudioLayers.v1';
+
+export function getDefaultLiveLayers(): LiveLayerState {
+  return { music: true, sfx: true, vfx: true, animations: true, chapters: true, subtitles: true };
+}
+
+export function normalizeLiveLayers(raw: unknown): LiveLayerState {
+  const out = getDefaultLiveLayers();
+  if (raw && typeof raw === 'object') {
+    for (const k of LIVE_LAYER_KEYS) {
+      const v = (raw as Record<string, unknown>)[k];
+      if (typeof v === 'boolean') out[k] = v;
+    }
+  }
+  return out;
+}
+
+export function toggleLiveLayer(state: LiveLayerState, key: LiveLayerKey, next?: boolean): LiveLayerState {
+  return { ...state, [key]: typeof next === 'boolean' ? next : !state[key] };
+}
+
+type MinimalStorage = Pick<Storage, 'getItem' | 'setItem'>;
+
+function resolveStorage(storage?: MinimalStorage | null): MinimalStorage | null {
+  if (storage) return storage;
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) return window.localStorage;
+  } catch {
+    // storage blocked
+  }
+  return null;
+}
+
+export function loadLiveLayers(storage?: MinimalStorage | null): LiveLayerState {
+  const st = resolveStorage(storage);
+  if (!st) return getDefaultLiveLayers();
+  try {
+    const raw = st.getItem(LIVE_LAYERS_STORAGE_KEY);
+    return raw ? normalizeLiveLayers(JSON.parse(raw)) : getDefaultLiveLayers();
+  } catch {
+    return getDefaultLiveLayers();
+  }
+}
+
+export function saveLiveLayers(state: LiveLayerState, storage?: MinimalStorage | null): void {
+  const st = resolveStorage(storage);
+  if (!st) return;
+  try {
+    st.setItem(LIVE_LAYERS_STORAGE_KEY, JSON.stringify(normalizeLiveLayers(state)));
+  } catch {
+    // quota / blocked
+  }
+}
+
+/**
+ * Resolves the project's active BGM track URL (brand_config `musicTracks` selection, else first project track).
+ * Returns `null` when BGM is disabled or the project has no music file.
+ */
+export function resolveLiveBgmTrack(
+  cfg: { musicEnabled?: boolean; musicTracks?: string[] } | null | undefined,
+  tracks: BrandMusicTrackInfo[] | null | undefined
+): BrandMusicTrackInfo | null {
+  if (!cfg || cfg.musicEnabled === false || !Array.isArray(tracks) || tracks.length === 0) return null;
+  const selected = Array.isArray(cfg.musicTracks) ? cfg.musicTracks : [];
+  if (selected.length > 0) {
+    const m = tracks.find((t) => selected.includes(t.filename) || selected.includes(t.path));
+    if (m) return m;
+  }
+  return tracks[0] || null;
+}
+
+/** BGM preview gain under narration (`musicDuckDb`, default -24 dB -> clamped to an audible 0.04..0.5 volume). */
+export function resolveLiveBgmVolume(cfg: { musicDuckDb?: number } | null | undefined): number {
+  const db = typeof cfg?.musicDuckDb === 'number' && Number.isFinite(cfg.musicDuckDb) ? cfg.musicDuckDb : -24;
+  return Math.max(0.04, Math.min(0.5, dbToLinearGain(db)));
 }
 
 export function formatLiveTimecode(sec: number): string {
@@ -336,3 +664,20 @@ export function formatLiveTimecode(sec: number): string {
   const rem = Math.floor(safe % 60);
   return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
 }
+
+export {
+  MAX_ACTIVE_FLAT_SFX,
+  FLAT_SFX_MIN_DB,
+  FLAT_SFX_MAX_DB,
+  FLAT_SFX_DEFAULT_CUSTOM_DB,
+  FLAT_SFX_DEFAULT_AUTO_DB,
+  normalizeFlatSfxPathKey,
+  clampFlatSfxDb,
+  buildActiveFlatSfxList,
+  appendLibraryItemToFlatSfxList,
+  serializeFlatSfxListToScenePatch,
+  buildResetAutoSfxPatch,
+  type ActiveFlatSfxItem,
+  type BuildActiveFlatSfxListParams,
+  type SceneSfxPatch,
+} from './sfxFlatList';

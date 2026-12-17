@@ -26,6 +26,10 @@ export interface SfxMatchableScene {
   sourceFile?: string;
   atmosphereTag?: string;
   atmosphereFx?: string;
+  /** v5.0.9: Per-scene WYSIWYG Atmosfer VFX manual override ('auto' | 'none' | 6 cinema profiles) */
+  atmosphereFxOverride?: string;
+  /** v5.1.4: Çoklu görsel efekt katmanları (maks. 3 profil) */
+  atmosphereFxLayers?: string[];
   mediaMeta?: {
     title?: string;
     description?: string;
@@ -38,6 +42,9 @@ export interface SfxMatchableScene {
     label?: string;
     volumeDb?: number;
   } | null;
+  /** v5.2.0: Sahne planında belirlenen görsel ve ses efektleri */
+  plannedVisualFx?: string[];
+  plannedSfx?: string[];
   muteAutoSfx?: boolean;
   sfxMuted?: boolean;
   /** v5.0.0: Kullanıcı elle SFX seçtiğinde veya susturduğunda oto-SFX tarafından asla ezilmez */
@@ -78,6 +85,10 @@ export interface MatchRealSfxOptions {
   minScore?: number;
   /** v5.0.8: sfx-library/user_sfx_defaults.json haritası (ör. {"thunder_lightning/thunder_crack_rumble.mp3": -25}) */
   userDefaults?: Record<string, number> | null;
+  /** v5.2.0 (varsayılan true): Kelime/tema tahminini kapatır; yalnızca plannedSfx / customSfx oynar */
+  strictPlannedOnly?: boolean;
+  /** v5.2.0: Eski otomatik kelime tahmini davranışını yalnızca test/opt-in için açar */
+  allowAutoGuess?: boolean;
 }
 
 export function lookupUserSfxDefaultDbForRealSfx(
@@ -506,6 +517,8 @@ interface ExtractedSceneSignals {
   soaringBirdHint: boolean;
   visualPhysicalConcepts: Set<PhysicalSfxConcept>;
   hasContradictingStaticVisual: boolean;
+  /** v5.0.9: true when user explicitly set atmosphereFxOverride === 'none' */
+  atmosphereFxSuppressed: boolean;
 }
 
 function detectVisualPhysicalConcepts(
@@ -678,12 +691,35 @@ function extractSceneSignals(scene: SfxMatchableScene): ExtractedSceneSignals {
         ]
   ).filter((s): s is string => typeof s === 'string' && s.trim().length > 0);
 
-  const atmosphereParts = [
-    scene.atmosphereFx,
-    scene.atmosphereTag,
-    typeof msData.atmosphere === 'string' ? msData.atmosphere : '',
-    typeof msData.atmosphereFx === 'string' ? msData.atmosphereFx : '',
-  ].filter((s): s is string => typeof s === 'string' && s.trim().length > 0);
+  const rawAtmoOverride = foldAscii(String(scene.atmosphereFxOverride || ''));
+  const validAtmoLayers = Array.isArray(scene.atmosphereFxLayers)
+    ? scene.atmosphereFxLayers
+        .map((item) => foldAscii(String(item || '')))
+        .filter((item) => item && item !== 'auto' && item !== 'none' && item !== 'off')
+    : [];
+  const atmosphereFxSuppressed =
+    (rawAtmoOverride === 'none' || rawAtmoOverride === 'off') && validAtmoLayers.length === 0;
+  const explicitAtmoOverride =
+    !atmosphereFxSuppressed &&
+    rawAtmoOverride &&
+    rawAtmoOverride !== 'auto'
+      ? rawAtmoOverride
+      : '';
+
+  const rawMotionAtmo =
+    typeof msData.atmosphere === 'string' ? foldAscii(msData.atmosphere) : '';
+  const motionAtmoSuppressed = rawMotionAtmo === 'none' || rawMotionAtmo === 'off';
+
+  const atmosphereParts = atmosphereFxSuppressed
+    ? []
+    : [
+        ...validAtmoLayers,
+        explicitAtmoOverride,
+        scene.atmosphereFx,
+        scene.atmosphereTag,
+        !motionAtmoSuppressed && typeof msData.atmosphere === 'string' ? msData.atmosphere : '',
+        typeof msData.atmosphereFx === 'string' ? msData.atmosphereFx : '',
+      ].filter((s): s is string => typeof s === 'string' && s.trim().length > 0);
 
   const narrationText = normalizeTr(narrationParts.join(' '));
   const visualText = normalizeTr(visualParts.join(' '));
@@ -841,6 +877,11 @@ function extractSceneSignals(scene: SfxMatchableScene): ExtractedSceneSignals {
     atmosphereFolded,
     actorTokens
   );
+  if (atmosphereFxSuppressed) {
+    visualPhysicalConcepts.delete('thunder');
+    visualPhysicalConcepts.delete('rain');
+    visualPhysicalConcepts.delete('fire');
+  }
   const hasContradictingStaticVisual = CONTRADICTING_STATIC_OR_CRAFT_RE.test(visualFolded);
 
   return {
@@ -856,6 +897,7 @@ function extractSceneSignals(scene: SfxMatchableScene): ExtractedSceneSignals {
     soaringBirdHint,
     visualPhysicalConcepts,
     hasContradictingStaticVisual,
+    atmosphereFxSuppressed,
   };
 }
 
@@ -868,8 +910,11 @@ function extractSceneSignals(scene: SfxMatchableScene): ExtractedSceneSignals {
  */
 export function detectSceneSfxVisualMismatch(
   scene: SfxMatchableScene,
-  autoPlannedSfx?: { concept?: string; fileName?: string; relPath?: string } | null
+  autoPlannedSfx?: { concept?: string; fileName?: string; relPath?: string } | null,
+  options?: { strictPlannedOnly?: boolean; allowAutoGuess?: boolean }
 ): SceneSfxVisualMismatchResult {
+  const strictPlannedOnly =
+    options?.allowAutoGuess === true ? false : options?.strictPlannedOnly !== false;
   const sig = extractSceneSignals(scene);
   const detectedVisualConcepts = Array.from(sig.visualPhysicalConcepts);
 
@@ -900,7 +945,17 @@ export function detectSceneSfxVisualMismatch(
     };
   }
 
-  // Case (ii): Active high-signal visual/atmosphere cue (lightning, rain, fire) with NO SFX assigned
+  // v5.2.0: In strictPlannedOnly (default), never demand adding missing SFX from words/atmosphere
+  if (strictPlannedOnly) {
+    return {
+      hasMismatch: false,
+      detectedVisualConcepts,
+      assignedConcept,
+      ...(effectiveSfxName ? { assignedSfxName: effectiveSfxName } : {}),
+    };
+  }
+
+  // Case (ii): Active high-signal visual/atmosphere cue (lightning, rain, fire) with NO SFX assigned (opt-in auto-guess only)
   // (skip if user explicitly muted auto SFX)
   if (!scene.muteAutoSfx && !effectiveSfxName) {
     const highPriorityOrder: PhysicalSfxConcept[] = ['thunder', 'rain', 'fire', 'sea', 'wind'];
@@ -1020,13 +1075,28 @@ function scoreCategoryForScene(
   // v4.9.7 Rule 1 — Physical/Nature SFX Visual Confirmation Gate (Anti-Hallucination):
   // Physical nature ambient categories (rain, thunder, fire, sea/water, wind, battle/crowd)
   // MUST NEVER be assigned solely from narration text! Visual/atmosphere/actor proof is required.
+  if (category.id === 'temple_ambience') {
+    return {
+      category,
+      score: 0,
+      reasonTr: 'v5.2.0: Tema/ambiyans otomatik tapınak sesi kapalı',
+    };
+  }
   if (physicalConcept) {
+    if (
+      sig.atmosphereFxSuppressed &&
+      (physicalConcept === 'thunder' || physicalConcept === 'rain' || physicalConcept === 'fire')
+    ) {
+      return {
+        category,
+        score: 0,
+        reasonTr: `Sahnede görsel atmosfer efekti kapalı (atmosphereFxOverride=none)`,
+      };
+    }
     const visuallyConfirmed =
       sig.visualPhysicalConcepts.has(physicalConcept) ||
       (physicalConcept === 'wind' &&
-        (sig.theme === 'ancient_desert' ||
-          sig.actorTokens.has('dust_rays') ||
-          sig.actorTokens.has('atmosphere')));
+        (sig.actorTokens.has('dust_rays') || sig.actorTokens.has('atmosphere')));
 
     if (!visuallyConfirmed) {
       return {
@@ -1061,11 +1131,7 @@ function scoreCategoryForScene(
       reasons.push('Görsel/atmosfer deniz/su doğrulaması');
     } else if (physicalConcept === 'wind') {
       score += sig.visualPhysicalConcepts.has('wind') ? 11.5 : 8.5;
-      reasons.push(
-        sig.theme === 'ancient_desert'
-          ? 'Antik çöl / ova teması'
-          : 'Görsel/atmosfer rüzgar doğrulaması'
-      );
+      reasons.push('Görsel/atmosfer rüzgar doğrulaması');
     } else if (physicalConcept === 'battle') {
       score += 12.5;
       reasons.push('Görsel savaş/kalabalık doğrulaması');
@@ -1079,10 +1145,7 @@ function scoreCategoryForScene(
   }
 
   if (category.id === 'birds_ambient') {
-    if (sig.theme === 'eden_paradise') {
-      score += 10.0;
-      reasons.push('Doğa/cennet teması');
-    } else if (
+    if (
       (sig.actorTokens.has('bird_flock') || sig.actorTokens.has('birds')) &&
       !sig.soaringBirdHint
     ) {
@@ -1105,11 +1168,6 @@ function scoreCategoryForScene(
   if (category.id === 'stone_chisel' && sig.actorTokens.has('monument_rise')) {
     score += 13.0;
     reasons.push('Dikilitaş / anıt yükselişi aktörü');
-  }
-
-  if (category.id === 'temple_ambience' && sig.theme === 'sacred_temple') {
-    score += 10.0;
-    reasons.push('Kutsal tapınak teması');
   }
 
   if (
@@ -1216,6 +1274,166 @@ export function matchRealSfxForScenes(
   );
   if (availableCategories.length === 0) {
     return [];
+  }
+
+  const strictPlannedOnly =
+    options.allowAutoGuess === true ? false : options.strictPlannedOnly !== false;
+
+  const deriveRelPathFromFile = (file: SfxLibraryFileItem, categoryId: string): string => {
+    if (typeof file.url === 'string' && file.url.trim()) {
+      const previewMatch = file.url.match(/[?&]path=([^&#]+)/i);
+      if (previewMatch && previewMatch[1]) {
+        try {
+          const decoded = decodeURIComponent(previewMatch[1]).replace(/^\/+/, '');
+          if (decoded && !decoded.includes('..')) return decoded;
+        } catch {
+          // fall through
+        }
+      }
+      const m = file.url.match(/\/api\/sfx-library\/file\/([^?#]+)/i);
+      if (m && m[1]) {
+        try {
+          return decodeURIComponent(m[1]).replace(/^\/+/, '');
+        } catch {
+          return m[1].replace(/^\/+/, '');
+        }
+      }
+    }
+    const normPath = String(file.path || '').replace(/\\/g, '/').trim();
+    const marker = '/sfx-library/';
+    const idx = normPath.toLowerCase().lastIndexOf(marker);
+    if (idx >= 0) {
+      return normPath.slice(idx + marker.length).replace(/^\/+/, '');
+    }
+    if (
+      normPath &&
+      normPath.includes('/') &&
+      !normPath.startsWith('/') &&
+      !/^[a-zA-Z]:\//.test(normPath) &&
+      !normPath.includes('..')
+    ) {
+      return normPath.replace(/^\/+/, '');
+    }
+    return `${categoryId}/${file.name}`;
+  };
+
+  // v5.2.0 Sıfır-Sürpriz Plan-Odaklı Mod (varsayılan strictPlannedOnly=true):
+  // Kelime veya tema tahmininden ASLA yeni ses üretmez; yalnızca sahnede açıkça
+  // planlanmış (`plannedSfx`) ve henüz susturulmamış/özel sesi olmayan sahneler çalar.
+  if (strictPlannedOnly) {
+    const fileIndex: Array<{
+      cat: SfxLibraryCategoryStatus;
+      file: SfxLibraryFileItem;
+      relPath: string;
+      relKey: string;
+      baseKey: string;
+    }> = [];
+    for (const cat of availableCategories) {
+      for (const f of cat.files) {
+        if (!f || typeof f.path !== 'string' || !f.path.trim()) continue;
+        const relPath = deriveRelPathFromFile(f, cat.id);
+        fileIndex.push({
+          cat,
+          file: f,
+          relPath,
+          relKey: relPath.toLowerCase(),
+          baseKey: f.name.trim().toLowerCase(),
+        });
+      }
+    }
+
+    const plannedEvents: RealSfxEvent[] = [];
+    for (let i = 0; i < scenes.length; i++) {
+      const sc = scenes[i] as SfxMatchableScene;
+      const hasCustomSfxPath = Boolean(
+        sc.customSfx && typeof sc.customSfx.path === 'string' && sc.customSfx.path.trim().length > 0
+      );
+      if (
+        sc.muteAutoSfx === true ||
+        sc.sfxMuted === true ||
+        hasCustomSfxPath ||
+        sc.sfxLocked === true
+      ) {
+        continue;
+      }
+      const plannedList = Array.isArray(sc.plannedSfx) ? sc.plannedSfx : [];
+      if (plannedList.length === 0) continue;
+
+      const reqRaw = String(plannedList[0] || '')
+        .trim()
+        .replace(/\\/g, '/')
+        .replace(/^\/+/, '');
+      if (!reqRaw) continue;
+      const reqKey = reqRaw.toLowerCase();
+      const reqBase = (reqKey.split('/').pop() || reqKey).trim();
+
+      const matched =
+        fileIndex.find((entry) => entry.relKey === reqKey) ||
+        fileIndex.find((entry) => entry.baseKey === reqBase);
+      if (!matched) continue;
+
+      const baseStart = Number.isFinite(sc.startSec) ? Math.max(0, sc.startSec) : 0;
+      const dur = Math.max(0, Number.isFinite(sc.durationSec) ? sc.durationSec : 0);
+      const startSec = round2(baseStart);
+      const maxCatDur =
+        typeof matched.cat.maxDurationSec === 'number' && matched.cat.maxDurationSec > 0.5
+          ? matched.cat.maxDurationSec
+          : Math.max(dur, 6.0);
+      const fileDur =
+        typeof matched.file.durationSec === 'number' && matched.file.durationSec > 0.2
+          ? matched.file.durationSec
+          : Math.max(dur, maxCatDur);
+      const durationSec = round2(Math.max(1.0, Math.min(dur > 0 ? dur : maxCatDur, fileDur)));
+      const fadeInSec = round2(
+        Math.min(
+          typeof matched.cat.fadeInSec === 'number' ? Math.max(0.05, matched.cat.fadeInSec) : 0.4,
+          durationSec * 0.35
+        )
+      );
+      const fadeOutSec = round2(
+        Math.min(
+          typeof matched.cat.fadeOutSec === 'number' ? Math.max(0.1, matched.cat.fadeOutSec) : 0.8,
+          durationSec * 0.45
+        )
+      );
+      const baseDb =
+        typeof matched.cat.defaultDb === 'number' && Number.isFinite(matched.cat.defaultDb)
+          ? matched.cat.defaultDb
+          : -18;
+      const userDefaultDb = lookupUserSfxDefaultDbForRealSfx(
+        options.userDefaults,
+        matched.relPath,
+        matched.file.name
+      );
+      const sceneOverrideDb =
+        typeof sc.sfxVolumeDb === 'number' && Number.isFinite(sc.sfxVolumeDb)
+          ? Math.max(-40, Math.min(0, Math.round(sc.sfxVolumeDb)))
+          : null;
+      const volumeDb =
+        sceneOverrideDb !== null
+          ? sceneOverrideDb
+          : userDefaultDb !== undefined
+            ? userDefaultDb
+            : baseDb;
+
+      plannedEvents.push({
+        sceneIndex: i,
+        ...(typeof sc.orderNumber === 'number' ? { orderNumber: sc.orderNumber } : {}),
+        categoryId: matched.cat.id,
+        categoryLabelTr: matched.cat.labelTr,
+        filePath: matched.file.path,
+        fileName: matched.file.name,
+        relPath: matched.relPath,
+        previewUrl: `/api/sfx-preview?path=${encodeURIComponent(matched.relPath)}`,
+        startSec,
+        durationSec,
+        volumeDb,
+        fadeInSec,
+        fadeOutSec,
+        reasonTr: 'Sahne planında belirlenen SFX (v5.2.0)',
+      });
+    }
+    return plannedEvents;
   }
 
   const minSceneDurationSec =
@@ -1647,7 +1865,11 @@ export function resolveRecommendedSfxRelPath(
  */
 export function autoSyncSingleSceneSfx<T extends SfxMatchableScene>(
   scene: T,
-  options?: { availableSfxRelPaths?: ReadonlyArray<string> }
+  options?: {
+    availableSfxRelPaths?: ReadonlyArray<string>;
+    strictPlannedOnly?: boolean;
+    allowAutoGuess?: boolean;
+  }
 ): AutoSyncSingleSceneSfxResult<T> {
   if (!scene || typeof scene !== 'object') {
     return { scene, changed: false, action: 'none' };
@@ -1656,13 +1878,29 @@ export function autoSyncSingleSceneSfx<T extends SfxMatchableScene>(
     return { scene, changed: false, action: 'skipped_locked' };
   }
 
+  const strictPlannedOnly =
+    options?.allowAutoGuess === true ? false : options?.strictPlannedOnly !== false;
+
   // First check current scene state
-  let check = detectSceneSfxVisualMismatch(scene);
+  let check = detectSceneSfxVisualMismatch(scene, null, {
+    strictPlannedOnly,
+    allowAutoGuess: options?.allowAutoGuess,
+  });
 
   // If scene was previously auto-muted (NOT locked by user) and visual/atmosphere now strongly
-  // depicts a physical cue (e.g. user changed scene visual to lightning/fire/rain), re-check unmuted
-  if (!check.hasMismatch && scene.muteAutoSfx === true && !scene.customSfx?.path && !scene.sfx) {
-    const unmutedProbe = detectSceneSfxVisualMismatch({ ...scene, muteAutoSfx: false });
+  // depicts a physical cue (opt-in allowAutoGuess only), re-check unmuted
+  if (
+    !strictPlannedOnly &&
+    !check.hasMismatch &&
+    scene.muteAutoSfx === true &&
+    !scene.customSfx?.path &&
+    !scene.sfx
+  ) {
+    const unmutedProbe = detectSceneSfxVisualMismatch(
+      { ...scene, muteAutoSfx: false },
+      null,
+      { strictPlannedOnly: false, allowAutoGuess: true }
+    );
     if (unmutedProbe.hasMismatch && unmutedProbe.kind === 'missing_sfx_for_visual') {
       check = unmutedProbe;
     }
@@ -1719,7 +1957,11 @@ export function autoSyncSingleSceneSfx<T extends SfxMatchableScene>(
  */
 export function autoSyncSceneAudioVisualSfx<T extends SfxMatchableScene>(
   scenes: ReadonlyArray<T>,
-  options?: { availableSfxRelPaths?: ReadonlyArray<string> }
+  options?: {
+    availableSfxRelPaths?: ReadonlyArray<string>;
+    strictPlannedOnly?: boolean;
+    allowAutoGuess?: boolean;
+  }
 ): AutoSyncSceneAudioVisualSfxResult<T> {
   const nextScenes: T[] = [];
   const repairedIndices: number[] = [];
