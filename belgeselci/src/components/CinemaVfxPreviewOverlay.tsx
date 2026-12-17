@@ -177,7 +177,17 @@ export function resolvePreviewAtmosphereProfiles(
   if (override === 'none') return [];
   if (override !== 'auto') return [override];
 
-  if (Array.isArray(scene.plannedVisualFx) && scene.plannedVisualFx.length > 0) {
+  const rawConf =
+    typeof scene.effectsConfidence === 'string'
+      ? scene.effectsConfidence.trim().toLowerCase()
+      : '';
+  const confidenceBlocked = rawConf === 'low' || rawConf === 'medium';
+
+  if (
+    !confidenceBlocked &&
+    Array.isArray(scene.plannedVisualFx) &&
+    scene.plannedVisualFx.length > 0
+  ) {
     const seen = new Set<CinemaVfxPreviewProfile>();
     const planned: CinemaVfxPreviewProfile[] = [];
     for (const raw of scene.plannedVisualFx) {

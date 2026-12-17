@@ -624,10 +624,28 @@ def get_scene_atmosphere_fx_layers(scene: dict | None) -> list[str] | None:
     return None
 
 
+def is_scene_effects_confidence_rejected(scene: dict | None) -> bool:
+    """
+    v5.2.3: Returns True when the planner explicitly marked `effectsConfidence` as
+    `'medium'` or `'low'` (only `'high'` or omitted passes the 100%-certainty shield).
+    """
+    for d in _iter_scene_dicts(scene):
+        for key in ("effectsConfidence", "effects_confidence"):
+            raw = d.get(key)
+            if isinstance(raw, str) and raw.strip():
+                norm = raw.strip().lower()
+                if norm in ("low", "medium"):
+                    return True
+    return False
+
+
 def get_scene_planned_visual_fx(scene: dict | None) -> list[str]:
     """
-    v5.2.0: Extracts explicit `plannedVisualFx` / `planned_visual_fx` profiles (max 3).
+    v5.2.0 + v5.2.3: Extracts explicit `plannedVisualFx` / `planned_visual_fx` profiles (max 3).
+    Returns `[]` if `effectsConfidence` is `'medium'` or `'low'`.
     """
+    if is_scene_effects_confidence_rejected(scene):
+        return []
     for d in _iter_scene_dicts(scene):
         for key in ("plannedVisualFx", "planned_visual_fx"):
             raw = d.get(key)
@@ -654,14 +672,14 @@ def resolve_scene_atmosphere_fx_profiles(
     strict_planned_only: bool = True,
 ) -> list[str]:
     """
-    v5.2.0: Resolves ALL simultaneous visual Atmosphere VFX profiles (max 3) for a scene.
+    v5.2.0 + v5.2.3: Resolves ALL simultaneous visual Atmosphere VFX profiles (max 3) for a scene.
     Strict priority (`strict_planned_only=True` default):
       1. Global `intensity == 'off'` -> `[]`
       2. Excluded infographic/custom HTML/brand template -> `[]`
       3. Non-empty `atmosphereFxLayers` -> deduplicated valid `VISUAL_FX_PROFILES` (max 3)
       4. `atmosphereFxOverride == 'none' | 'off'` (with no layers) -> `[]` (blocks all auto-detection)
       5. `atmosphereFxOverride` in 6 cinema profiles -> `[override]`
-      6. Explicit `plannedVisualFx` -> deduplicated valid profiles (max 3)
+      6. Explicit `plannedVisualFx` (only if `effectsConfidence` is NOT `'medium'`/`'low'`) -> max 3
       7. If `strict_planned_only` is True -> `[]` (never guess from prompt/narration/theme!)
       8. Otherwise (opt-in `strict_planned_only=False`) -> `[classify_scene_atmosphere(scene)]`.
     """

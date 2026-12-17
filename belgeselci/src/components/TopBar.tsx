@@ -62,6 +62,12 @@ interface TopBarProps {
   onOpenSettings: () => void;
   onResetPlanAndMedia: () => void;
   onResetSession: () => void;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  undoCount?: number;
+  redoCount?: number;
+  onUndo?: () => void;
+  onRedo?: () => void;
 }
 
 function formatSlugFallbackName(slug?: string): string {
@@ -102,6 +108,12 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenSettings,
   onResetPlanAndMedia,
   onResetSession,
+  canUndo = false,
+  canRedo = false,
+  undoCount = 0,
+  redoCount = 0,
+  onUndo,
+  onRedo,
 }) => {
   const isStepClickable = (step: WizardStep) => {
     if (step === 1) return true;
@@ -591,6 +603,55 @@ export const TopBar: React.FC<TopBarProps> = ({
                   )}
                 </button>
               )}
+
+            {/* v5.2.3: Global Multi-Step Undo (Ctrl+Z) & Redo (Ctrl+Y) Tactile Icon Buttons */}
+            {(onUndo || onRedo) && (
+              <div
+                className="flex shrink-0 items-center overflow-hidden rounded-md border border-white/[0.1] bg-[#131924]"
+                role="group"
+                aria-label="Geçmiş Geri Al ve İleri Al"
+              >
+                <button
+                  type="button"
+                  data-testid="topbar-undo-btn"
+                  disabled={!canUndo || !onUndo}
+                  onClick={() => onUndo?.()}
+                  aria-label="Geri Al (Ctrl+Z)"
+                  title={
+                    canUndo
+                      ? `Geri Al (Ctrl+Z)${undoCount > 0 ? ` · ${undoCount} adım` : ''}`
+                      : 'Geri Al (Ctrl+Z)'
+                  }
+                  className={`flex h-8 w-8 items-center justify-center text-xs transition-all ${
+                    canUndo && onUndo
+                      ? 'cursor-pointer text-[#E2E8F0] hover:bg-white/[0.08] hover:text-[#FDE68A] active:scale-[0.95]'
+                      : 'cursor-not-allowed text-[#475569] opacity-45'
+                  }`}
+                >
+                  <span aria-hidden="true">↩️</span>
+                </button>
+                <span className="h-4 w-px bg-white/[0.08]" aria-hidden="true" />
+                <button
+                  type="button"
+                  data-testid="topbar-redo-btn"
+                  disabled={!canRedo || !onRedo}
+                  onClick={() => onRedo?.()}
+                  aria-label="İleri Al (Ctrl+Y)"
+                  title={
+                    canRedo
+                      ? `İleri Al (Ctrl+Y)${redoCount > 0 ? ` · ${redoCount} adım` : ''}`
+                      : 'İleri Al (Ctrl+Y)'
+                  }
+                  className={`flex h-8 w-8 items-center justify-center text-xs transition-all ${
+                    canRedo && onRedo
+                      ? 'cursor-pointer text-[#E2E8F0] hover:bg-white/[0.08] hover:text-[#FDE68A] active:scale-[0.95]'
+                      : 'cursor-not-allowed text-[#475569] opacity-45'
+                  }`}
+                >
+                  <span aria-hidden="true">↪️</span>
+                </button>
+              </div>
+            )}
 
             {/* ✨ Asistan (Ctrl+K) */}
             {onOpenAssistant && (

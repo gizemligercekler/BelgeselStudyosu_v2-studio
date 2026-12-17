@@ -42,6 +42,8 @@ export interface SfxMatchableScene {
     label?: string;
     volumeDb?: number;
   } | null;
+  /** v5.2.3: Sahne efektlerinin %100 kesinlik güven seviyesi ('high' dışındakiler otomatik temizlenir) */
+  effectsConfidence?: 'high' | 'medium' | 'low';
   /** v5.2.0: Sahne planında belirlenen görsel ve ses efektleri */
   plannedVisualFx?: string[];
   plannedSfx?: string[];
@@ -1044,6 +1046,17 @@ function scoreCategoryForScene(
   const catNorm = foldAscii(category.id).replace(/\s+/g, '_');
   const physicalConcept = PHYSICAL_CATEGORY_TO_CONCEPT[catNorm] ?? null;
 
+  // v5.2.3 Strict Plan Shield for `celestial_voice` (Gökten Gelen Ses / Uhrevi Yankı):
+  // NEVER auto-assigned from ordinary sky/cloud/narration keywords! Only plays when
+  // explicitly planned (`plannedSfx` with high confidence) or manually selected by the user.
+  if (catNorm === 'celestial_voice' || category.id === 'celestial_voice') {
+    return {
+      category,
+      score: 0,
+      reasonTr: 'celestial_voice yalnızca %100 kesin plan veya elle ekleme ile çalar',
+    };
+  }
+
   // v5.0.4 Strict Visual Raptor Guard for `vulture_hawk` (`vulture.mp3`):
   // NEVER triggers on generic words (dağ, tepe, kaya, çöl, kurban, sunak, ölüm, vadi, gökyüzü)
   // or narration alone; strictly requires explicit raptor visual proof or soaring vulture actor.
@@ -1356,6 +1369,10 @@ export function matchRealSfxForScenes(
       ) {
         continue;
       }
+      const rawConf = typeof sc.effectsConfidence === 'string' ? sc.effectsConfidence.trim().toLowerCase() : '';
+      if (rawConf === 'low' || rawConf === 'medium') {
+        continue;
+      }
       const plannedList = Array.isArray(sc.plannedSfx) ? sc.plannedSfx : [];
       if (plannedList.length === 0) continue;
 
@@ -1396,10 +1413,16 @@ export function matchRealSfxForScenes(
           durationSec * 0.45
         )
       );
+      const isCelestialMatch =
+        matched.cat.id === 'celestial_voice' ||
+        matched.relKey.startsWith('celestial_voice/') ||
+        matched.baseKey.includes('celestial_sky_echo');
       const baseDb =
         typeof matched.cat.defaultDb === 'number' && Number.isFinite(matched.cat.defaultDb)
           ? matched.cat.defaultDb
-          : -18;
+          : isCelestialMatch
+            ? -22
+            : -18;
       const userDefaultDb = lookupUserSfxDefaultDbForRealSfx(
         options.userDefaults,
         matched.relPath,

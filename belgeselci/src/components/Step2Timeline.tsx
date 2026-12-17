@@ -252,6 +252,12 @@ import {
   createSerializedTimelineSaver,
   type SceneSaveFeedbackState,
 } from '../utils/sceneMediaReplace';
+import type { YoutubeCtaPlacement } from '../types/editor';
+import {
+  getActiveYoutubeCtaPlacementsAtTime,
+  resolveYoutubeCtaPreviewPosition,
+} from '../utils/youtubeCtaCatalog';
+import { YoutubeCtaOverlayCard } from './YoutubeCtaManagerModal';
 
 
 // v5.1.0: Unified Live Studio Player — selectable preview layers (Apple-style tactile check chips)
@@ -359,6 +365,11 @@ interface Step2TimelineProps {
   onUndoLastTimelineShift: () => void;
   onReattachImages: (files: File[]) => void;
   onProceedToExport: () => void;
+  youtubeCtaPlacements?: YoutubeCtaPlacement[];
+  onOpenYoutubeCtaModal?: () => void;
+  seekPlayerRequest?: { sec: number; nonce: number } | null;
+  onCurrentPlaybackSecChange?: (sec: number) => void;
+  channelName?: string;
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -644,6 +655,11 @@ export const Step2Timeline: React.FC<Step2TimelineProps> = ({
   onUndoLastTimelineShift,
   onReattachImages,
   onProceedToExport,
+  youtubeCtaPlacements = [],
+  onOpenYoutubeCtaModal,
+  seekPlayerRequest = null,
+  onCurrentPlaybackSecChange,
+  channelName,
 }) => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const activeVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -1411,6 +1427,21 @@ export const Step2Timeline: React.FC<Step2TimelineProps> = ({
     if (!focusSceneRequest) return;
     jumpToTimelineScene(focusSceneRequest);
   }, [focusSceneRequest, jumpToTimelineScene]);
+
+  useEffect(() => {
+    if (!seekPlayerRequest) return;
+    seekTo(seekPlayerRequest.sec, false);
+    scrollToPreviewPlayer();
+  }, [seekPlayerRequest, seekTo, scrollToPreviewPlayer]);
+
+  useEffect(() => {
+    onCurrentPlaybackSecChange?.(playheadSec);
+  }, [playheadSec, onCurrentPlaybackSecChange]);
+
+  const activeYoutubeCtaPlacements = useMemo(
+    () => getActiveYoutubeCtaPlacementsAtTime(youtubeCtaPlacements, playheadSec),
+    [youtubeCtaPlacements, playheadSec]
+  );
 
   const handleQualityIssueJump = (issue: QualityIssue) => {
     logAction('Timeline', `3 seviyeli uyarıdan sahneye gidildi: ${issue.title}`, {
@@ -2279,7 +2310,9 @@ export const Step2Timeline: React.FC<Step2TimelineProps> = ({
       effectiveMotionThemeId,
       effectiveVisualMoodPreset,
       activeCulturalMotifMeta.id,
-      safeSubtitleSyncOffsetSec
+      safeSubtitleSyncOffsetSec,
+      'auto',
+      youtubeCtaPlacements
     );
   };
 
@@ -6152,6 +6185,21 @@ export const Step2Timeline: React.FC<Step2TimelineProps> = ({
                 />
               )}
 
+              {/* v5.2.3: Live 1:1 Positionable YouTube Engagement Animations Preview */}
+              {activeYoutubeCtaPlacements.map((placement) => {
+                const posStyle = resolveYoutubeCtaPreviewPosition(placement);
+                return (
+                  <div
+                    key={placement.id}
+                    data-testid={`live-youtube-cta-${placement.variantId}`}
+                    style={posStyle}
+                    className="pointer-events-none absolute z-20 transition-all duration-300"
+                  >
+                    <YoutubeCtaOverlayCard placement={placement} channelName={channelName} />
+                  </div>
+                );
+              })}
+
               {/* v5.2.1 / v5.2.2: Top-Left Scene HUD (z-20 inside isolate stage -> strictly below sticky TopBar z-40) */}
               {activeScene && (
                 <div
@@ -6816,6 +6864,24 @@ export const Step2Timeline: React.FC<Step2TimelineProps> = ({
                   </button>
                 );
               })}
+
+              {/* v5.2.3: Diversified & Positionable YouTube Engagement Animations Trigger */}
+              {onOpenYoutubeCtaModal && (
+                <button
+                  type="button"
+                  data-testid="step2-youtube-cta-btn"
+                  onClick={onOpenYoutubeCtaModal}
+                  title="YouTube Etkileşim Animasyonlarını (6 şablon, dakika ve 9 bölge / özel koordinat) yönet"
+                  className={`inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1.5 text-xs font-medium transition-all active:scale-[0.97] ${
+                    youtubeCtaPlacements.length > 0
+                      ? 'border-amber-400/55 bg-amber-500/14 text-[#FDE68A] hover:bg-amber-500/22'
+                      : 'border-white/[0.12] bg-[#0B0F17] text-[#CBD5E1] hover:border-[#D99B26]/45 hover:text-[#FDE68A]'
+                  }`}
+                >
+                  <span aria-hidden="true">📺</span>
+                  <span>YouTube Etkileşimleri ({youtubeCtaPlacements.length})</span>
+                </button>
+              )}
             </div>
 
             {activeScene && (

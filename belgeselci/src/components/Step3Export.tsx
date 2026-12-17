@@ -68,6 +68,7 @@ import {
   CulturalMotifId,
   VideoEncoderMode,
   VisualMoodPreset,
+  YoutubeCtaPlacement,
 } from '../types/editor';
 import {
   buildTimelineJson,
@@ -182,6 +183,8 @@ interface Step3ExportProps {
   onJumpToScene?: (sceneIndex: number, orderNumber?: number) => void;
   onSceneUpdated?: (sceneIndex: number, updatedScene: Record<string, unknown>) => void;
   onOpenYoutubePackager?: () => void;
+  youtubeCtaPlacements?: YoutubeCtaPlacement[];
+  onOpenYoutubeCtaModal?: () => void;
   onRenderJobStateChange?: (job: FinalRenderJobStatus | null) => void;
   qaAuditRefreshNonce?: number;
   onProjectBrandConfigChange?: (config: BrandPackagingConfig) => void;
@@ -233,6 +236,8 @@ export const Step3Export: React.FC<Step3ExportProps> = ({
   onJumpToScene,
   onSceneUpdated,
   onOpenYoutubePackager,
+  youtubeCtaPlacements = [],
+  onOpenYoutubeCtaModal,
   onRenderJobStateChange,
   qaAuditRefreshNonce = 0,
   onProjectBrandConfigChange,
@@ -1913,7 +1918,8 @@ export const Step3Export: React.FC<Step3ExportProps> = ({
         visualMoodPreset,
         culturalMotif,
         safeSubtitleSyncOffsetSec,
-        videoEncoderMode
+        videoEncoderMode,
+        youtubeCtaPlacements
       );
 
       const startedRes = await startFinalProjectRender(slug, {
@@ -2454,8 +2460,18 @@ export const Step3Export: React.FC<Step3ExportProps> = ({
               ? 'Zorunlu CPU (libx264)'
               : 'Otomatik GPU (QSV / NVENC / AMF → libx264)'}{' '}
             · -14 LUFS Broadcast Master · YouTube Etkileşim{' '}
-            <strong className={youtubeCtaEnabled ? 'text-emerald-300' : 'text-[#94A3B8]'}>
-              {youtubeCtaEnabled ? 'Açık' : 'Kapalı'}
+            <strong
+              className={
+                youtubeCtaPlacements.length > 0 || youtubeCtaEnabled
+                  ? 'text-emerald-300'
+                  : 'text-[#94A3B8]'
+              }
+            >
+              {youtubeCtaPlacements.length > 0
+                ? `${youtubeCtaPlacements.length} Özel Kart`
+                : youtubeCtaEnabled
+                  ? 'Açık'
+                  : 'Kapalı'}
             </strong>
           </span>
 
@@ -4341,25 +4357,41 @@ export const Step3Export: React.FC<Step3ExportProps> = ({
                 </span>
               </p>
               <p className="text-[10.5px] text-[#64748B]">
-                Videonun %22 ve %72 noktalarında şeffaf RGBA sinematik hatırlatma şeridi
+                {youtubeCtaPlacements.length > 0
+                  ? `${youtubeCtaPlacements.length} özel zamanlı & konumlandırılmış kart aktif (6 şablon · 9 bölge / özel X-Y)`
+                  : 'Özel kart eklemezseniz videonun %22 ve %72 noktalarında otomatik hatırlatma şeridi çalışır'}
               </p>
             </div>
           </div>
 
-          <button
-            type="button"
-            role="switch"
-            aria-checked={youtubeCtaEnabled}
-            disabled={isLocalRenderRunning}
-            onClick={handleToggleYoutubeCta}
-            className={`shrink-0 rounded-md border px-3 py-1 text-xs font-semibold transition-colors ${
-              youtubeCtaEnabled
-                ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-100'
-                : 'border-white/[0.1] bg-[#131924] text-[#94A3B8] hover:text-[#F1F5F9]'
-            }`}
-          >
-            {youtubeCtaEnabled ? 'Açık' : 'Kapalı'}
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            {onOpenYoutubeCtaModal && (
+              <button
+                type="button"
+                data-testid="step3-youtube-cta-btn"
+                disabled={isLocalRenderRunning}
+                onClick={onOpenYoutubeCtaModal}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[#D99B26]/45 bg-[#D99B26]/14 px-3 py-1 text-xs font-semibold text-[#FDE68A] transition-colors hover:bg-[#D99B26]/24 disabled:opacity-50"
+              >
+                <span aria-hidden="true">📺</span>
+                <span>YouTube Etkileşimleri ({youtubeCtaPlacements.length})</span>
+              </button>
+            )}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={youtubeCtaEnabled}
+              disabled={isLocalRenderRunning}
+              onClick={handleToggleYoutubeCta}
+              className={`shrink-0 rounded-md border px-3 py-1 text-xs font-semibold transition-colors ${
+                youtubeCtaEnabled
+                  ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-100'
+                  : 'border-white/[0.1] bg-[#131924] text-[#94A3B8] hover:text-[#F1F5F9]'
+              }`}
+            >
+              {youtubeCtaEnabled ? 'Açık' : 'Kapalı'}
+            </button>
+          </div>
         </div>
 
         {/* Row 4: Gerçek Lokal SFX, Atmosfer Ortam Sesleri & Geçiş Micro-SFX */}
