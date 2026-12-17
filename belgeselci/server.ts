@@ -30525,9 +30525,7 @@ ZORUNLU ÇIKTI: Yalnızca geçerli JSON dizisi dön:
       };
 
       if (localOnly) {
-        req.setTimeout(15 * 60 * 1000);
-        res.setTimeout(15 * 60 * 1000);
-        const report = await runQualityAudit({
+        const started = startQualityAuditBackgroundJob({
           projectDir,
           projectSlug: rawSlug,
           scope,
@@ -30538,14 +30536,17 @@ ZORUNLU ÇIKTI: Yalnızca geçerli JSON dizisi dön:
           brandMusicDir: isLegacyGobeklitepeSlug(rawSlug) ? BRAND_MUSIC_DIR : undefined,
           parserHooks,
         });
+
+        res.locals.__studioLogged = true;
+        studioLogger.uiAction('QA Denetim', `Lokal Ön-Tarama (0 Kota) başlatıldı (${scope})`, {
+          projectSlug: rawSlug,
+          scope,
+        });
+
         res.json({
           ok: true,
-          started: true,
-          completed: true,
           projectSlug: rawSlug,
-          report,
-          eraAnchor: report.eraAnchor,
-          progress: getQualityAuditProgress(rawSlug),
+          ...started,
         });
         return;
       }
@@ -30555,7 +30556,7 @@ ZORUNLU ÇIKTI: Yalnızca geçerli JSON dizisi dön:
       if (!llmInvoker || !visionInvoker) {
         res.status(503).json({
           error:
-            'Aktif Hydrogen veya Colab LLM bağlantısı bulunamadı. 0 kotalı Hızlı Lokal Ön-Tarama kullanabilir veya Ayarlar üzerinden LLM yapılandırabilirsiniz.',
+            'Aktif Hydrogen veya Colab LLM bağlantısı bulunamadı. 0 kotalı Lokal Ön-Tarama kullanabilir veya Ayarlar üzerinden LLM yapılandırabilirsiniz.',
           code: 'LLM_BACKEND_UNAVAILABLE',
         });
         return;

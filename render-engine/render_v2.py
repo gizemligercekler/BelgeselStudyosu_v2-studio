@@ -9551,6 +9551,15 @@ def compute_prep_video_fingerprint(sm: dict, fps: int, zoom_speed: float) -> str
                     "speed": round(float(cl.get("speed") or 1.0), 4),
                 }
             )
+    prep_fx_sig = [
+        {
+            "profile": str(ly.get("profile") or ""),
+            "file": _file_stat_sig(ly.get("path")),
+            "opacity": round(float(ly.get("opacity") or 0.0), 4),
+        }
+        for ly in (sm.get("atmosphere_fx_layers") or [])
+        if isinstance(ly, dict)
+    ]
     payload = {
         "scene_num": int(sm.get("scene_num") or 0),
         "media_type": str(sm.get("media_type") or ""),
@@ -9561,6 +9570,8 @@ def compute_prep_video_fingerprint(sm: dict, fps: int, zoom_speed: float) -> str
         "fps": int(fps),
         "zoom_speed": round(float(zoom_speed), 6),
         "black_edge_trimmer": "v5.0.6",
+        "fx_cache_version": atmosphere_fx.FX_CACHE_VERSION,
+        "atmosphere_fx_layers": prep_fx_sig,
         "clips": clips_sig,
     }
     raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
@@ -9617,6 +9628,25 @@ def compute_segment_job_fingerprint(
         ),
         "a_atmo": _file_stat_sig(job.get("a_atmo_fx_path")),
         "a_atmo_op": round(float(job.get("a_atmo_fx_opacity") or 0.0), 4),
+        "a_atmo_layers": [
+            {
+                "profile": str(ly.get("profile") or ""),
+                "file": _file_stat_sig(ly.get("path")),
+                "opacity": round(float(ly.get("opacity") or 0.0), 4),
+            }
+            for ly in (job.get("a_atmo_fx_layers") or [])
+            if isinstance(ly, dict)
+        ],
+        "b_atmo_layers": [
+            {
+                "profile": str(ly.get("profile") or ""),
+                "file": _file_stat_sig(ly.get("path")),
+                "opacity": round(float(ly.get("opacity") or 0.0), 4),
+            }
+            for ly in (job.get("b_atmo_fx_layers") or [])
+            if isinstance(ly, dict)
+        ],
+        "fx_cache_version": atmosphere_fx.FX_CACHE_VERSION,
         "b_is_video": bool(job.get("b_is_video", False)),
         "b_start_f": int(job.get("b_start_f") or 0),
         "b_total_frames": int(job.get("b_total_frames") or 0),
@@ -12240,6 +12270,11 @@ def _run_render_main(args: argparse.Namespace) -> None:
             "video_fit_mode": str(sc.get("videoFitMode") or "").strip().lower(),
             "camera_motion": resolve_camera_motion(sc),
             "label": filename or (resolved_clips[0]["path"].name if resolved_clips else f"sahne_{idx_sc + 1}"),
+            "atmosphereFxLayers": list(sc.get("atmosphereFxLayers")) if isinstance(sc.get("atmosphereFxLayers"), list) else None,
+            "atmosphereFxOverride": sc.get("atmosphereFxOverride"),
+            "atmosphereFx": sc.get("atmosphereFx"),
+            "plannedVisualFx": list(sc.get("plannedVisualFx")) if isinstance(sc.get("plannedVisualFx"), list) else None,
+            "effectsConfidence": sc.get("effectsConfidence"),
         })
 
     if missing:
@@ -12401,6 +12436,7 @@ def _run_render_main(args: argparse.Namespace) -> None:
             ps,
             intensity=atmosphere_fx_mode,
             strict_planned_only=strict_planned_effects,
+            allow_explicit_on_motion=True,
         )
         scene_fx_layers: list[dict] = []
         for fx_prof in fx_profiles:

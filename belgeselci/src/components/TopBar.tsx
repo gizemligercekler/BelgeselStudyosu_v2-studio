@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bell,
+  BellOff,
   Check,
   ChevronDown,
   FileText,
@@ -24,8 +26,11 @@ import {
 import { formatMMSS } from '../utils/timelineMath';
 import { sanitizeSlugClient } from '../utils/sceneMediaMeta';
 import {
+  getDesktopNotificationPermission,
+  isDesktopNotificationsEnabled,
   isSoundNotificationsEnabled,
   playSuccessChime,
+  setDesktopNotificationsEnabled,
   setSoundNotificationsEnabled,
   subscribeNotificationPrefs,
 } from '../utils/soundNotifier';
@@ -123,6 +128,12 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   const isTranscribeActive = activeView === 'transcribe';
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => isSoundNotificationsEnabled());
+  const [desktopNotifyEnabled, setDesktopNotifyEnabled] = useState<boolean>(() =>
+    isDesktopNotificationsEnabled()
+  );
+  const [desktopNotifyPerm, setDesktopNotifyPerm] = useState<NotificationPermission | 'unsupported'>(() =>
+    getDesktopNotificationPermission()
+  );
   const [errorCount, setErrorCount] = useState<number>(() => getClientErrorCount());
   const [bugCopyState, setBugCopyState] = useState<'idle' | 'copying' | 'copied' | 'failed'>('idle');
   const [menuOpen, setMenuOpen] = useState(false);
@@ -312,10 +323,17 @@ export const TopBar: React.FC<TopBarProps> = ({
     }
   };
 
+  const handleToggleDesktopNotify = async () => {
+    const next = !desktopNotifyEnabled;
+    const res = await setDesktopNotificationsEnabled(next);
+    setDesktopNotifyEnabled(res.enabled);
+    setDesktopNotifyPerm(res.permission);
+  };
+
   return (
     <>
     <header className="sticky top-0 z-40 border-b border-white/[0.07] bg-[#0B0F17]/95 backdrop-blur-md">
-      <div className="mx-auto max-w-[1440px] px-4 sm:px-6">
+      <div className="mx-auto w-full max-w-[1680px] px-4 xl:px-6">
         <div className="flex h-14 flex-nowrap items-center justify-between gap-2 lg:gap-3">
           {/* Left: Compact Logo + 3 Core Step Tabs + Truncating Project Switcher + 📖 Kılavuz */}
           <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-2 lg:gap-2.5">
@@ -718,14 +736,14 @@ export const TopBar: React.FC<TopBarProps> = ({
               </button>
             )}
 
-            {/* 3. Audio Notification Icon */}
+            {/* 3. Audio Notification Icon (HTMLAudioElement PCM->WAV works in background tabs) */}
             <button
               type="button"
               onClick={handleToggleSound}
               aria-label={soundEnabled ? 'Sesli bildirimleri kapat' : 'Sesli bildirimleri aç'}
               title={
                 soundEnabled
-                  ? 'Sesli bildirimler açık (kapatmak için tıklayın)'
+                  ? 'Sesli bildirimler açık — arka sekmede de çalışır (kapatmak için tıklayın)'
                   : 'Sesli bildirimler kapalı (açmak için tıklayın)'
               }
               className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md border transition-colors ${
@@ -740,6 +758,38 @@ export const TopBar: React.FC<TopBarProps> = ({
                 <VolumeX className="h-3.5 w-3.5" />
               )}
             </button>
+
+            {/* 3b. v5.2.4: One-click Desktop Notification Permission Toggle */}
+            {desktopNotifyPerm !== 'unsupported' && (
+              <button
+                type="button"
+                data-testid="topbar-desktop-notify-btn"
+                onClick={() => void handleToggleDesktopNotify()}
+                aria-label={
+                  desktopNotifyEnabled
+                    ? 'Masaüstü bildirimlerini kapat'
+                    : 'Masaüstü bildirimlerini etkinleştir'
+                }
+                title={
+                  desktopNotifyPerm === 'denied'
+                    ? 'Masaüstü bildirimleri tarayıcı ayarlarından engellenmiş'
+                    : desktopNotifyEnabled && desktopNotifyPerm === 'granted'
+                      ? 'Masaüstü bildirimleri açık — başka sekmedeyken Windows bildirimi gösterir (kapatmak için tıklayın)'
+                      : 'Masaüstü bildirimlerini tek tıkla etkinleştir (render/tarama bittiğinde başka sekmede bildirir)'
+                }
+                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md border transition-colors ${
+                  desktopNotifyEnabled && desktopNotifyPerm === 'granted'
+                    ? 'border-emerald-400/35 bg-emerald-500/12 text-emerald-300 hover:bg-emerald-500/20'
+                    : 'border-white/[0.08] bg-[#131924] text-[#64748B] hover:border-white/[0.16] hover:text-[#CBD5E1]'
+                }`}
+              >
+                {desktopNotifyEnabled && desktopNotifyPerm === 'granted' ? (
+                  <Bell className="h-3.5 w-3.5" />
+                ) : (
+                  <BellOff className="h-3.5 w-3.5" />
+                )}
+              </button>
+            )}
 
             {/* 4. ⚙️ Menü / Ayarlar Dropdown */}
             <div ref={menuContainerRef} className="relative shrink-0">

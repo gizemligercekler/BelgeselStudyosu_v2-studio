@@ -141,6 +141,7 @@ export type PhysicalSfxConcept = 'rain' | 'thunder' | 'fire' | 'sea' | 'wind' | 
 
 export interface SceneSfxVisualMismatchResult {
   hasMismatch: boolean;
+  userApproved?: boolean;
   kind?: 'contradictory_sfx' | 'missing_sfx_for_visual';
   severity?: 'critical' | 'warning';
   detectedVisualConcepts: PhysicalSfxConcept[];
@@ -913,7 +914,7 @@ function extractSceneSignals(scene: SfxMatchableScene): ExtractedSceneSignals {
 export function detectSceneSfxVisualMismatch(
   scene: SfxMatchableScene,
   autoPlannedSfx?: { concept?: string; fileName?: string; relPath?: string } | null,
-  options?: { strictPlannedOnly?: boolean; allowAutoGuess?: boolean }
+  options?: { strictPlannedOnly?: boolean; allowAutoGuess?: boolean; ignoreUserCustomSfx?: boolean }
 ): SceneSfxVisualMismatchResult {
   const strictPlannedOnly =
     options?.allowAutoGuess === true ? false : options?.strictPlannedOnly !== false;
@@ -931,6 +932,18 @@ export function detectSceneSfxVisualMismatch(
     : '';
   const effectiveSfxName = customPath || autoPath;
   const assignedConcept = effectiveSfxName ? inferPhysicalConceptFromSfxName(effectiveSfxName) : null;
+
+  // v5.2.4: Kullanıcı tarafından elle kilitlenen (`sfxLocked: true`) veya özel onaylı SFX asla çelişki sayılmaz
+  const hasExplicitCustomSfx = Boolean(scene.customSfx?.path && String(scene.customSfx.path).trim());
+  if (scene.sfxLocked === true || (options?.ignoreUserCustomSfx === true && hasExplicitCustomSfx)) {
+    return {
+      hasMismatch: false,
+      userApproved: true,
+      detectedVisualConcepts,
+      assignedConcept,
+      ...(effectiveSfxName ? { assignedSfxName: effectiveSfxName } : {}),
+    };
+  }
 
   // Case (i): Contradictory physical SFX assigned without visual confirmation
   if (assignedConcept && !sig.visualPhysicalConcepts.has(assignedConcept)) {

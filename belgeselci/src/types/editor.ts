@@ -1321,11 +1321,17 @@ export interface QualityAuditReport {
 
 export interface QualityAuditProgress {
   running: boolean;
+  mode?: 'local' | 'ai' | null;
   checked: number;
   total: number;
+  scannedCount?: number;
+  totalScenes?: number;
+  percent?: number;
+  elapsedSec?: number;
   currentScene: number | null;
   currentSceneTitle?: string;
   stage?: string;
+  stageLabelTr?: string;
   startedAt: number | null;
   etaSec: number | null;
   error: string | null;

@@ -782,10 +782,16 @@ export const Step3Export: React.FC<Step3ExportProps> = ({
           ? 'OK'
           : `${subtitleSyncIssues} uyarı`;
 
-    // 3. SFX-Görsel
+    // 3. SFX-Görsel (v5.2.4: Kullanıcı onaylı `sfxLocked: true` veya elle atanan `customSfx` çelişki sayılmaz)
+    const approvedSfxOrderSet = new Set<number>();
     const sfxMismatchOrderSet = new Set<number>();
     for (const sc of scenes) {
-      const check = detectSceneSfxVisualMismatch(sc);
+      const hasUserCustomSfx = Boolean(sc.customSfx?.path && String(sc.customSfx.path).trim());
+      if (sc.sfxLocked === true || hasUserCustomSfx) {
+        approvedSfxOrderSet.add(sc.orderNumber);
+        continue;
+      }
+      const check = detectSceneSfxVisualMismatch(sc, null, { ignoreUserCustomSfx: true });
       if (check.hasMismatch) {
         sfxMismatchOrderSet.add(sc.orderNumber);
       }
@@ -793,7 +799,9 @@ export const Step3Export: React.FC<Step3ExportProps> = ({
     for (const it of activeIssues) {
       const code = String((it as unknown as { issueCode?: string }).issueCode || '').toLowerCase();
       if (code === 'local_sfx_visual_mismatch') {
-        sfxMismatchOrderSet.add(Number(it.orderNumber) || 0);
+        const orderNum = Number(it.orderNumber) || 0;
+        if (approvedSfxOrderSet.has(orderNum)) continue;
+        sfxMismatchOrderSet.add(orderNum);
       }
     }
     const sfxVisualMismatchCount = sfxMismatchOrderSet.size;
@@ -2019,7 +2027,7 @@ export const Step3Export: React.FC<Step3ExportProps> = ({
           : 'Kapalı';
 
   return (
-    <div className="mx-auto max-w-[1100px] space-y-6 px-4 py-7 sm:px-6">
+    <div className="mx-auto w-full max-w-[1680px] space-y-6 px-4 py-7 xl:px-6">
       {/* Compact Header */}
       <div className="flex flex-col justify-between gap-3 border-b border-white/[0.07] pb-5 sm:flex-row sm:items-end">
         <div className="space-y-1">
