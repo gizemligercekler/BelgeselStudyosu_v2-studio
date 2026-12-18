@@ -873,7 +873,7 @@ export interface EditorSettings {
   customLlmBaseUrl?: string; // e.g. https://xxxx.trycloudflare.com or http://127.0.0.1:11434
   customLlmModel?: string; // e.g. qwen3:30b-a3b-instruct-2507-q4_K_M, gemma3:27b, qwen3:14b
   customLlmApiKey?: string; // Optional Bearer token for OpenAI-compatible server
-  allowFlashFallback?: boolean; // v5.2.9: Default true (Hydrogen -> gemini-3.8-flash -> Colab qwen4:latest)
+  allowFlashFallback?: boolean; // v5.2.18: Default true (Hydrogen -> Helium -> gemini-3.8-flash -> Colab qwen4:latest)
 }
 
 export function formatActiveLlmLabel(settings?: Partial<EditorSettings>): string {
@@ -893,12 +893,21 @@ export function formatActiveLlmLabel(settings?: Partial<EditorSettings>): string
     return `${geminiModel} (Colab Yedekli)`;
   }
 
-  const routeSteps: string[] = [geminiModel];
-  if (geminiModel === 'gemini-4-helium') {
-    routeSteps.push('gemini-4-hydrogen');
+  const routeSteps: string[] = [];
+  const pushUnique = (model: string) => {
+    if (!model || routeSteps.includes(model)) return;
+    routeSteps.push(model);
+  };
+
+  if (!allowFlashFallback && /flash/i.test(geminiModel)) {
+    pushUnique('gemini-4-hydrogen');
+  } else {
+    pushUnique(geminiModel);
   }
-  if (allowFlashFallback && geminiModel !== 'gemini-3.8-flash') {
-    routeSteps.push('gemini-3.8-flash');
+  pushUnique('gemini-4-hydrogen');
+  pushUnique('gemini-4-helium');
+  if (allowFlashFallback) {
+    pushUnique('gemini-3.8-flash');
   }
   if (provider === 'gemini_with_custom_fallback') {
     routeSteps.push(customModel ? `Colab (${customModel})` : 'Colab');

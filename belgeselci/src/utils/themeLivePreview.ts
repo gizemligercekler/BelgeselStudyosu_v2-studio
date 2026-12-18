@@ -571,10 +571,13 @@ export function pickThemeLookSampleScenes(
 }
 
 /**
- * Üst bar & araç çubuğu için senkronize Aktif Model Rota Rozeti (`v5.2.17`).
- * - `allowFlashFallback !== false` (varsayılan): `gemini-4-hydrogen → gemini-3.8-flash → Colab (qwen4:latest)`
- *   (veya birincil `gemini-4-helium` ise `gemini-4-helium → gemini-4-hydrogen → gemini-3.8-flash → Colab (...)`)
- * - `allowFlashFallback === false`: `gemini-4-hydrogen → Colab (qwen4:latest)`
+ * Üst bar & araç çubuğu için senkronize Aktif Model Rota Rozeti (`v5.2.18`).
+ * - `allowFlashFallback !== false` (varsayılan):
+ *   `gemini-4-hydrogen → gemini-4-helium → gemini-3.8-flash → Colab (qwen4:latest)`
+ *   (birincil `gemini-4-helium` ise `gemini-4-helium → gemini-4-hydrogen → gemini-3.8-flash → Colab (...)`)
+ * - `allowFlashFallback === false`:
+ *   `gemini-4-hydrogen → gemini-4-helium → Colab (qwen4:latest)`
+ *   (birincil `gemini-4-helium` ise `gemini-4-helium → gemini-4-hydrogen → Colab (...)`)
  * - ASLA `flash-lite` döndürmez!
  */
 export function formatActiveLlmRouteBadge(settings?: Partial<EditorSettings>): string {
@@ -594,12 +597,21 @@ export function formatActiveLlmRouteBadge(settings?: Partial<EditorSettings>): s
     return `${geminiModel} (Colab Yedekli)`;
   }
 
-  const routeSteps: string[] = [geminiModel];
-  if (geminiModel === 'gemini-4-helium') {
-    routeSteps.push('gemini-4-hydrogen');
+  const routeSteps: string[] = [];
+  const pushUnique = (model: string) => {
+    if (!model || routeSteps.includes(model)) return;
+    routeSteps.push(model);
+  };
+
+  if (!allowFlashFallback && /flash/i.test(geminiModel)) {
+    pushUnique('gemini-4-hydrogen');
+  } else {
+    pushUnique(geminiModel);
   }
-  if (allowFlashFallback && geminiModel !== 'gemini-3.8-flash') {
-    routeSteps.push('gemini-3.8-flash');
+  pushUnique('gemini-4-hydrogen');
+  pushUnique('gemini-4-helium');
+  if (allowFlashFallback) {
+    pushUnique('gemini-3.8-flash');
   }
 
   if (provider === 'gemini_with_custom_fallback') {
