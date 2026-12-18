@@ -880,7 +880,9 @@ export function formatActiveLlmLabel(settings?: Partial<EditorSettings>): string
   const provider = settings?.llmProvider || 'gemini';
   const customModel = (settings?.customLlmModel || '').trim();
   const customUrl = (settings?.customLlmBaseUrl || '').trim();
-  const geminiModel = (settings?.alignmentModel || 'gemini-4-hydrogen').trim() || 'gemini-4-hydrogen';
+  const rawGeminiModel = (settings?.alignmentModel || 'gemini-4-hydrogen').trim() || 'gemini-4-hydrogen';
+  const geminiModel = /flash-lite/i.test(rawGeminiModel) ? 'gemini-4-hydrogen' : rawGeminiModel;
+  const allowFlashFallback = settings?.allowFlashFallback !== false;
 
   if (provider === 'custom_openai') {
     if (customModel) return `Colab · ${customModel}`;
@@ -890,11 +892,18 @@ export function formatActiveLlmLabel(settings?: Partial<EditorSettings>): string
     if (customModel && customUrl) return `Colab · ${customModel} (+Gemini)`;
     return `${geminiModel} (Colab Yedekli)`;
   }
-  if (provider === 'gemini_with_custom_fallback') {
-    if (customModel && customUrl) return `${geminiModel} → Colab (${customModel})`;
-    return `${geminiModel} → Colab`;
+
+  const routeSteps: string[] = [geminiModel];
+  if (geminiModel === 'gemini-4-helium') {
+    routeSteps.push('gemini-4-hydrogen');
   }
-  return geminiModel;
+  if (allowFlashFallback && geminiModel !== 'gemini-3.8-flash') {
+    routeSteps.push('gemini-3.8-flash');
+  }
+  if (provider === 'gemini_with_custom_fallback') {
+    routeSteps.push(customModel ? `Colab (${customModel})` : 'Colab');
+  }
+  return routeSteps.join(' → ');
 }
 
 export interface ZoomSpeedPreset {
