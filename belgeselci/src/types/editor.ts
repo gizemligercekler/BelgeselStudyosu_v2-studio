@@ -1674,9 +1674,17 @@ export interface ArchiveCleanNamesResponse {
 export interface ArchiveDeleteResult {
   ok: boolean;
   deletedCount: number;
+  movedToRecycleBinCount?: number;
   deletedIds: string[];
   deletedRelPaths: string[];
   rejected: Array<{ target: string; reason: string }>;
+}
+
+export interface ArchiveDismissVisualPairResult {
+  ok: boolean;
+  addedPairCount?: number;
+  dismissedPairCount: number;
+  resolvedRelPaths?: string[];
 }
 
 export interface ArchiveDeduplicateResult {

@@ -39,6 +39,7 @@ import {
   deduplicateArchiveItemsApi,
   deepAuditArchiveItemsApi,
   deleteArchiveItemsApi,
+  dismissVisualPairApi,
   downloadStockMedia,
   exportAllProjectsMediaToArchiveApi,
   exportNon169ArchivePackApi,
@@ -707,8 +708,7 @@ const ArchiveManagerCard: React.FC<{
               title="Yalnızca media-library/ arşivinden sil (projeler etkilenmez)"
               className="flex items-center justify-center gap-1 rounded border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[11px] font-medium text-rose-200 transition-colors hover:border-rose-400/60 hover:bg-rose-500/20 disabled:opacity-50"
             >
-              <Trash2 className="h-3 w-3" />
-              {visualTwinMode && <span>Eskiyi/Bunu Sil</span>}
+              <span>🗑️ Bunu Sil</span>
             </button>
           </div>
         )}
@@ -814,6 +814,8 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
     verified: number;
     fixed: number;
   } | null>(null);
+  const [dismissingGroupId, setDismissingGroupId] = useState<string | null>(null);
+  const hasLoadedArchiveRef = useRef<boolean>(false);
   const bulkCleanAbortRef = useRef<AbortController | null>(null);
   const intakeAbortRef = useRef<AbortController | null>(null);
   const visualScanAbortRef = useRef<AbortController | null>(null);
@@ -889,57 +891,67 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
     };
   }, [onBackgroundBusyChange]);
 
-  const loadArchiveItems = useCallback(async () => {
-    setArchiveLoading(true);
-    setArchiveError(null);
-    try {
-      const kind =
-        archiveFilterChip === 'image' || archiveFilterChip === 'video'
-          ? archiveFilterChip
-          : 'all';
-      const quality =
-        archiveFilterChip === 'problematic' ||
-        archiveFilterChip === 'non_16_9' ||
-        archiveFilterChip === 'visual_similar' ||
-        archiveFilterChip === 'bad_name'
-          ? archiveFilterChip
-          : 'all';
-      const [res, intakeRes] = await Promise.all([
-        fetchArchiveItemsApi({
-          kind,
-          quality,
-          category: archiveCategoryFilter || undefined,
-          era: archiveEraFilter || undefined,
-          search: archiveSearch.trim() || undefined,
-        }),
-        fetchPendingMediaIntake().catch(() => null),
-      ]);
-      setArchiveItems(res.items || []);
-      setArchiveStats(res.stats || null);
-      setArchiveCategories(res.categories || []);
-      setArchiveEras(res.eras || []);
-      if (intakeRes && typeof intakeRes.pendingCount === 'number') {
-        setPendingIntakeCount(intakeRes.pendingCount);
-        setManualReviewIntakeCount(
-          typeof intakeRes.manualReviewCount === 'number' ? intakeRes.manualReviewCount : 0
-        );
+  const loadArchiveItems = useCallback(
+    async (options?: { silent?: boolean; forceSpinner?: boolean }) => {
+      const shouldShowSpinner =
+        !options?.silent && (options?.forceSpinner === true || !hasLoadedArchiveRef.current);
+      if (shouldShowSpinner) {
+        setArchiveLoading(true);
       }
-      setSelectedArchiveIds((prev) => {
-        const valid = new Set((res.items || []).map((it) => it.id));
-        const next = new Set<string>();
-        for (const id of prev) {
-          if (valid.has(id)) next.add(id);
+      setArchiveError(null);
+      try {
+        const kind =
+          archiveFilterChip === 'image' || archiveFilterChip === 'video'
+            ? archiveFilterChip
+            : 'all';
+        const quality =
+          archiveFilterChip === 'problematic' ||
+          archiveFilterChip === 'non_16_9' ||
+          archiveFilterChip === 'visual_similar' ||
+          archiveFilterChip === 'bad_name'
+            ? archiveFilterChip
+            : 'all';
+        const [res, intakeRes] = await Promise.all([
+          fetchArchiveItemsApi({
+            kind,
+            quality,
+            category: archiveCategoryFilter || undefined,
+            era: archiveEraFilter || undefined,
+            search: archiveSearch.trim() || undefined,
+          }),
+          fetchPendingMediaIntake().catch(() => null),
+        ]);
+        hasLoadedArchiveRef.current = true;
+        setArchiveItems(res.items || []);
+        setArchiveStats(res.stats || null);
+        setArchiveCategories(res.categories || []);
+        setArchiveEras(res.eras || []);
+        if (intakeRes && typeof intakeRes.pendingCount === 'number') {
+          setPendingIntakeCount(intakeRes.pendingCount);
+          setManualReviewIntakeCount(
+            typeof intakeRes.manualReviewCount === 'number' ? intakeRes.manualReviewCount : 0
+          );
         }
-        return next;
-      });
-    } catch (err) {
-      setArchiveError(
-        err instanceof Error ? err.message : 'Medya arşivi yüklenemedi.'
-      );
-    } finally {
-      setArchiveLoading(false);
-    }
-  }, [archiveFilterChip, archiveCategoryFilter, archiveEraFilter, archiveSearch]);
+        setSelectedArchiveIds((prev) => {
+          const valid = new Set((res.items || []).map((it) => it.id));
+          const next = new Set<string>();
+          for (const id of prev) {
+            if (valid.has(id)) next.add(id);
+          }
+          return next;
+        });
+      } catch (err) {
+        setArchiveError(
+          err instanceof Error ? err.message : 'Medya arşivi yüklenemedi.'
+        );
+      } finally {
+        if (shouldShowSpinner) {
+          setArchiveLoading(false);
+        }
+      }
+    },
+    [archiveFilterChip, archiveCategoryFilter, archiveEraFilter, archiveSearch]
+  );
 
   useEffect(() => {
     setArchiveVisibleCount(ARCHIVE_INITIAL_PAGE_SIZE);
@@ -950,14 +962,14 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
 
   useEffect(() => {
     if (activeTab === 'manage') {
-      void loadArchiveItems();
+      void loadArchiveItems({ silent: hasLoadedArchiveRef.current });
     }
   }, [activeTab, loadArchiveItems]);
 
   const prevIsActivePageRef = useRef<boolean>(isActivePage);
   useEffect(() => {
     if (pageMode && isActivePage && !prevIsActivePageRef.current && activeTab === 'manage' && !hasActiveArchiveTask) {
-      void loadArchiveItems();
+      void loadArchiveItems({ silent: hasLoadedArchiveRef.current });
     }
     prevIsActivePageRef.current = isActivePage;
   }, [pageMode, isActivePage, activeTab, hasActiveArchiveTask, loadArchiveItems]);
@@ -1495,11 +1507,66 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
           ? `✓ Temiz Türkçe ad kaydedildi: ${res.item.titleTr} (${res.newFilename})`
           : `✓ Arşiv tasnifi güncellendi: ${res.item.titleTr}`
       );
-      void loadArchiveItems();
+      void loadArchiveItems({ silent: true });
     } catch (err) {
       setArchiveError(err instanceof Error ? err.message : 'Tasnif güncellenemedi.');
     } finally {
       setSavingItemId(null);
+    }
+  };
+
+  const handleDismissVisualTwinGroup = async (groupId: string, items: ArchiveManagedItem[]) => {
+    if (items.length < 2 || dismissingGroupId !== null) return;
+    setDismissingGroupId(groupId);
+    setArchiveError(null);
+    setArchiveNotice(null);
+
+    const memberIds = new Set(items.map((it) => it.id));
+    const memberRelPaths = items.map((it) => it.relPath);
+    const nonExactDroppedCount = items.filter((it) => !it.isDuplicate).length;
+
+    // v5.2.14 Optimistic UI: clear twin badges & remove group immediately (0 spinner, 0 scroll loss)
+    setArchiveItems((prev) => {
+      const updated: ArchiveManagedItem[] = prev.map((it): ArchiveManagedItem => {
+        if (!memberIds.has(it.id) && it.visualSimilarGroupId !== groupId) return it;
+        return {
+          ...it,
+          visualSimilarGroupId: undefined,
+          visualSimilarityPct: undefined,
+          visualMatchReason: undefined,
+        };
+      });
+      if (archiveFilterChip === 'visual_similar') {
+        return updated.filter((it) => it.isDuplicate || Boolean(it.visualSimilarGroupId));
+      }
+      return updated;
+    });
+
+    setArchiveStats((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        visualSimilarCount: Math.max(0, (prev.visualSimilarCount ?? 0) - items.length),
+        visualSimilarGroups: Math.max(0, (prev.visualSimilarGroups ?? 0) - 1),
+        unifiedSimilarCount: Math.max(0, (prev.unifiedSimilarCount ?? 0) - nonExactDroppedCount),
+        unifiedSimilarGroups: Math.max(0, (prev.unifiedSimilarGroups ?? 0) - 1),
+      };
+    });
+
+    try {
+      await dismissVisualPairApi({
+        itemIds: Array.from(memberIds),
+        relPaths: memberRelPaths,
+      });
+      setArchiveNotice(
+        `✓ İkiz grubu kalıcı olarak ayrıldı (${items.length} dosya korundu; bir daha ikiz olarak gösterilmeyecek).`
+      );
+      void loadArchiveItems({ silent: true });
+    } catch (err) {
+      setArchiveError(err instanceof Error ? err.message : 'İkiz çifti ayrı tutulamadı.');
+      void loadArchiveItems({ silent: true });
+    } finally {
+      setDismissingGroupId(null);
     }
   };
 
@@ -1510,16 +1577,114 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
     setArchiveNotice(null);
     try {
       const res = await deleteArchiveItemsApi(ids);
+      const deletedIdSet = new Set(res.deletedIds && res.deletedIds.length > 0 ? res.deletedIds : ids);
+
       setSelectedArchiveIds((prev) => {
         const next = new Set(prev);
-        for (const id of res.deletedIds || ids) next.delete(id);
+        for (const id of deletedIdSet) next.delete(id);
         return next;
       });
       setConfirmBulkDelete(false);
+
+      // v5.2.14 Optimistic UI: remove deleted cards immediately & clean singleton twin/dup groups
+      let removedVisualTotal = 0;
+      let removedDupTotal = 0;
+      let removedUnifiedTotal = 0;
+      let removedImageCount = 0;
+      let removedVideoCount = 0;
+
+      setArchiveItems((prev) => {
+        const deletedItems = prev.filter((it) => deletedIdSet.has(it.id));
+        removedImageCount = deletedItems.filter((it) => it.mediaKind === 'image').length;
+        removedVideoCount = deletedItems.filter((it) => it.mediaKind === 'video').length;
+
+        const remaining = prev.filter((it) => !deletedIdSet.has(it.id));
+
+        const visualCounts = new Map<string, number>();
+        const dupCounts = new Map<string, number>();
+        for (const it of remaining) {
+          if (it.visualSimilarGroupId) {
+            visualCounts.set(
+              it.visualSimilarGroupId,
+              (visualCounts.get(it.visualSimilarGroupId) || 0) + 1
+            );
+          }
+          if (it.isDuplicate) {
+            const dk = it.duplicateGroupHash || it.sha256 || it.id;
+            dupCounts.set(dk, (dupCounts.get(dk) || 0) + 1);
+          }
+        }
+
+        const prevVisualCount = prev.filter((it) => Boolean(it.visualSimilarGroupId)).length;
+        const prevDupCount = prev.filter((it) => it.isDuplicate).length;
+        const prevUnifiedCount = prev.filter(
+          (it) => it.isDuplicate || Boolean(it.visualSimilarGroupId)
+        ).length;
+
+        const cleaned = remaining.map((it) => {
+          let nextItem = it;
+          if (
+            nextItem.visualSimilarGroupId &&
+            (visualCounts.get(nextItem.visualSimilarGroupId) || 0) < 2
+          ) {
+            const {
+              visualSimilarGroupId: _gid,
+              visualSimilarityPct: _pct,
+              visualMatchReason: _reason,
+              ...rest
+            } = nextItem;
+            nextItem = rest;
+          }
+          if (nextItem.isDuplicate) {
+            const dk = nextItem.duplicateGroupHash || nextItem.sha256 || nextItem.id;
+            if ((dupCounts.get(dk) || 0) < 2) {
+              const { duplicateGroupHash: _dgh, ...rest } = nextItem;
+              nextItem = {
+                ...rest,
+                isDuplicate: false,
+                qualityFlags: rest.qualityFlags.filter((f) => f !== 'duplicate'),
+              };
+            }
+          }
+          return nextItem;
+        });
+
+        const nextVisualCount = cleaned.filter((it) => Boolean(it.visualSimilarGroupId)).length;
+        const nextDupCount = cleaned.filter((it) => it.isDuplicate).length;
+        const nextUnifiedCount = cleaned.filter(
+          (it) => it.isDuplicate || Boolean(it.visualSimilarGroupId)
+        ).length;
+        removedVisualTotal = Math.max(0, prevVisualCount - nextVisualCount);
+        removedDupTotal = Math.max(0, prevDupCount - nextDupCount);
+        removedUnifiedTotal = Math.max(0, prevUnifiedCount - nextUnifiedCount);
+
+        if (archiveFilterChip === 'visual_similar') {
+          return cleaned.filter((it) => it.isDuplicate || Boolean(it.visualSimilarGroupId));
+        }
+        return cleaned;
+      });
+
+      setArchiveStats((prev) => {
+        if (!prev) return prev;
+        const delCount = res.deletedCount || deletedIdSet.size;
+        return {
+          ...prev,
+          total: Math.max(0, prev.total - delCount),
+          images: Math.max(0, prev.images - removedImageCount),
+          videos: Math.max(0, prev.videos - removedVideoCount),
+          duplicates: Math.max(0, prev.duplicates - removedDupTotal),
+          visualSimilarCount: Math.max(0, (prev.visualSimilarCount ?? 0) - removedVisualTotal),
+          unifiedSimilarCount: Math.max(0, (prev.unifiedSimilarCount ?? 0) - removedUnifiedTotal),
+        };
+      });
+
+      const recycledCount = res.movedToRecycleBinCount ?? 0;
       setArchiveNotice(
-        `✓ ${res.deletedCount} dosya yalnızca media-library/ arşivinden silindi (projeleriniz etkilenmedi).`
+        recycledCount > 0
+          ? `✓ ${recycledCount} dosya Windows Geri Dönüşüm Kutusu'na gönderildi (projeleriniz etkilenmedi).`
+          : `✓ ${res.deletedCount} dosya yalnızca media-library/ arşivinden silindi (projeleriniz etkilenmedi).`
       );
-      await loadArchiveItems();
+      void loadArchiveItems({ silent: true });
     } catch (err) {
       setArchiveError(err instanceof Error ? err.message : 'Arşiv dosyası silinemedi.');
     } finally {
@@ -1831,7 +1996,7 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
       }
     }
 
-    const exactGroups = Array.from(exactMap.values());
+    const exactGroups = Array.from(exactMap.values()).filter((g) => g.items.length >= 2);
     for (const g of exactGroups) {
       g.items.sort((a, b) => {
         const aOfficial = a.hasNonOfficialCategory ? 0 : 1;
@@ -1845,7 +2010,7 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
     }
     exactGroups.sort((a, b) => b.items.length - a.items.length || a.groupId.localeCompare(b.groupId));
 
-    const perceptualGroups = Array.from(perceptualMap.values());
+    const perceptualGroups = Array.from(perceptualMap.values()).filter((g) => g.items.length >= 2);
     for (const g of perceptualGroups) {
       g.items.sort((a, b) => {
         const a169 = a.qualityFlags.includes('non_16_9') ? 0 : 1;
@@ -2533,7 +2698,7 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
             <button
               type="button"
               disabled={archiveLoading}
-              onClick={() => void loadArchiveItems()}
+              onClick={() => void loadArchiveItems({ forceSpinner: true })}
               title="Arşivi yeniden tara"
               className="flex items-center gap-1 rounded-md border border-white/[0.1] bg-[#131924] px-2 py-1 text-[11px] text-[#CBD5E1] hover:border-white/[0.2] hover:text-[#F1F5F9] disabled:opacity-50"
             >
@@ -2680,8 +2845,9 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
                 <strong className="text-violet-200">%100 Birebir Kopyalar (SHA-256)</strong> hem de
                 algısal (<code className="text-cyan-200">dHash</code>) görsel/video ikizleri burada yan
                 yana listelenir. Algısal ikizler asla otomatik silinmez; çözünürlük,{' '}
-                <code>16:9</code> oranı, süre ve boyutuna göre inceleyip yalnızca istemediğinize{' '}
-                <strong>Eskiyi/Bunu Sil</strong> diyebilirsiniz.
+                <code>16:9</code> oranı, süre ve boyutuna göre inceleyip istemediğinize{' '}
+                <strong>🗑️ Bunu Sil</strong> ya da ikisini de korumak için{' '}
+                <strong>🤝 İkiz Değil (İkisini de Koru)</strong> diyebilirsiniz.
               </div>
               {unifiedTwinGroups.map((group, gIdx) => {
                 const isExact = group.kind === 'exact';
@@ -2716,6 +2882,20 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
                           </span>
                         )}
                       </div>
+                      {!isExact && (
+                        <button
+                          type="button"
+                          data-testid="dismiss-visual-pair-btn"
+                          disabled={dismissingGroupId === group.groupId}
+                          onClick={() =>
+                            void handleDismissVisualTwinGroup(group.groupId, group.items)
+                          }
+                          title="Bu gruptaki öğeleri ikiz olarak eşleştirme; kalıcı olarak ayrı tut (dosyalar silinmez)"
+                          className="flex items-center gap-1 rounded-md border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-medium text-emerald-100 transition-colors hover:bg-emerald-500/25 disabled:opacity-50"
+                        >
+                          <span>🤝 İkiz Değil (İkisini de Koru)</span>
+                        </button>
+                      )}
                     </div>
                     <div
                       className={`grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 ${

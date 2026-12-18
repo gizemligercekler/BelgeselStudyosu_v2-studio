@@ -93,6 +93,7 @@ export interface VisualFingerprintCacheDoc {
   schemaVersion: number;
   updatedAt: string;
   entries: Record<string, VisualFingerprintEntry>;
+  dismissedPairs?: string[];
 }
 
 export interface VisualSimilarityAnnotation {
@@ -284,6 +285,29 @@ function makeCacheKey(relPath: string): string {
   return toPosix(relPath).toLowerCase();
 }
 
+/**
+ * v5.2.14: Canonical alphabetically-ordered key for an unordered media pair (`relPathA || relPathB`).
+ */
+export function makeCanonicalPairKey(relPathA: string, relPathB: string): string {
+  const a = toPosix(String(relPathA || '').trim()).toLowerCase();
+  const b = toPosix(String(relPathB || '').trim()).toLowerCase();
+  if (!a || !b || a === b) return '';
+  return a < b ? `${a}||${b}` : `${b}||${a}`;
+}
+
+function normalizeDismissedPairsList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const unique = new Set<string>();
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const parts = item.split('||');
+    if (parts.length !== 2) continue;
+    const key = makeCanonicalPairKey(parts[0], parts[1]);
+    if (key) unique.add(key);
+  }
+  return Array.from(unique).sort((a, b) => a.localeCompare(b));
+}
+
 export function isVisualFingerprintEntryFresh(
   entry: VisualFingerprintEntry | undefined,
   sizeBytes: number,
@@ -325,10 +349,12 @@ export function readVisualFingerprintCacheSync(
       schemaVersion: VISUAL_FINGERPRINT_CACHE_VERSION,
       updatedAt: '',
       entries: {},
+      dismissedPairs: [],
     };
   }
   try {
     const raw = JSON.parse(fs.readFileSync(cachePath, 'utf-8')) as Partial<VisualFingerprintCacheDoc>;
+    const dismissedPairs = normalizeDismissedPairsList(raw?.dismissedPairs);
     if (
       raw &&
       raw.schemaVersion === VISUAL_FINGERPRINT_CACHE_VERSION &&
@@ -339,8 +365,15 @@ export function readVisualFingerprintCacheSync(
         schemaVersion: VISUAL_FINGERPRINT_CACHE_VERSION,
         updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
         entries: raw.entries as Record<string, VisualFingerprintEntry>,
+        dismissedPairs,
       };
     }
+    return {
+      schemaVersion: VISUAL_FINGERPRINT_CACHE_VERSION,
+      updatedAt: '',
+      entries: {},
+      dismissedPairs,
+    };
   } catch {
     // Corrupted or older schemaVersion cache -> rebuild cleanly with v5.2.13 2-axis + RGB signatures
   }
@@ -348,12 +381,14 @@ export function readVisualFingerprintCacheSync(
     schemaVersion: VISUAL_FINGERPRINT_CACHE_VERSION,
     updatedAt: '',
     entries: {},
+    dismissedPairs: [],
   };
 }
 
 async function writeVisualFingerprintCacheAtomic(
   mediaLibraryRoot: string,
-  entries: Record<string, VisualFingerprintEntry>
+  entries: Record<string, VisualFingerprintEntry>,
+  dismissedPairs?: string[]
 ): Promise<string> {
   const rootReal = getRealRoot(mediaLibraryRoot);
   const cachePath = path.join(rootReal, VISUAL_FINGERPRINT_CACHE_FILENAME);
@@ -361,13 +396,76 @@ async function writeVisualFingerprintCacheAtomic(
   if (!check.safe) {
     throw new Error('Görsel parmak izi önbellek yolu arşiv kök klasörü dışına taşamaz.');
   }
+  const normalizedDismissed = normalizeDismissedPairsList(dismissedPairs);
   const doc: VisualFingerprintCacheDoc = {
     schemaVersion: VISUAL_FINGERPRINT_CACHE_VERSION,
     updatedAt: new Date().toISOString(),
     entries,
+    ...(normalizedDismissed.length > 0 ? { dismissedPairs: normalizedDismissed } : {}),
   };
   await writeJsonFileAtomic(check.absPath, doc);
   return check.absPath;
+}
+
+/**
+ * v5.2.14: Permanently dismisses all unordered pairs among the supplied archive relative paths
+ * inside `media-library/visual_fingerprints.cache.json` (`dismissedPairs`).
+ * Strictly confined inside `mediaLibraryRoot`.
+ */
+export async function dismissVisualSimilarityPairs(options: {
+  mediaLibraryRoot: string;
+  relPaths: string[];
+}): Promise<{
+  ok: true;
+  addedPairCount: number;
+  dismissedPairCount: number;
+  addedPairs: string[];
+  cacheFilePath: string;
+}> {
+  const rootReal = getRealRoot(options.mediaLibraryRoot);
+  await fsp.mkdir(rootReal, { recursive: true });
+
+  const safeRelPaths: string[] = [];
+  const seenRel = new Set<string>();
+  for (const raw of options.relPaths || []) {
+    const check = resolveInsideRoot(rootReal, raw);
+    if (!check.safe) continue;
+    const key = makeCacheKey(check.relPath);
+    if (!seenRel.has(key)) {
+      seenRel.add(key);
+      safeRelPaths.push(check.relPath);
+    }
+  }
+
+  const cacheDoc = readVisualFingerprintCacheSync(rootReal);
+  const dismissedSet = new Set<string>(normalizeDismissedPairsList(cacheDoc.dismissedPairs));
+  const addedPairs: string[] = [];
+
+  for (let i = 0; i < safeRelPaths.length; i += 1) {
+    for (let j = i + 1; j < safeRelPaths.length; j += 1) {
+      const pairKey = makeCanonicalPairKey(safeRelPaths[i], safeRelPaths[j]);
+      if (!pairKey) continue;
+      if (!dismissedSet.has(pairKey)) {
+        dismissedSet.add(pairKey);
+        addedPairs.push(pairKey);
+      }
+    }
+  }
+
+  const nextDismissed = Array.from(dismissedSet).sort((a, b) => a.localeCompare(b));
+  const cacheFilePath = await writeVisualFingerprintCacheAtomic(
+    rootReal,
+    cacheDoc.entries,
+    nextDismissed
+  );
+
+  return {
+    ok: true,
+    addedPairCount: addedPairs.length,
+    dismissedPairCount: nextDismissed.length,
+    addedPairs,
+    cacheFilePath,
+  };
 }
 
 function runFfmpegStdoutBytes(
@@ -1092,11 +1190,15 @@ export function compareImageVisualFingerprints(
 
 /**
  * Pure in-memory perceptual similarity clustering from cached fingerprints (0 FFmpeg / 0 LLM).
+ * v5.2.14: Uses STRICT CLIQUE (Complete-Linkage) clustering instead of transitive Union-Find
+ * so A↔B + B↔C with A↮C can NEVER snowball into false 3+/13-item chains, and permanently
+ * skips user-dismissed pairs (`dismissedPairs`).
  * Skips pure exact SHA-256 duplicate pairs so SHA-256 duplicates remain separate from perceptual twins.
  */
 export function computeVisualSimilarityGroups(
   items: VisualComparableItem[],
-  cacheEntries: Record<string, VisualFingerprintEntry>
+  cacheEntries: Record<string, VisualFingerprintEntry>,
+  dismissedPairs?: Iterable<string>
 ): {
   groups: VisualSimilarityGroup[];
   annotationsByRelPath: Record<string, VisualSimilarityAnnotation>;
@@ -1105,6 +1207,17 @@ export function computeVisualSimilarityGroups(
     idx: number;
     item: VisualComparableItem;
     fp: VisualFingerprintEntry;
+  }
+
+  const dismissedSet = new Set<string>();
+  if (dismissedPairs) {
+    for (const raw of dismissedPairs) {
+      if (typeof raw !== 'string') continue;
+      const parts = raw.split('||');
+      if (parts.length !== 2) continue;
+      const key = makeCanonicalPairKey(parts[0], parts[1]);
+      if (key) dismissedSet.add(key);
+    }
   }
 
   const imageNodes: Node[] = [];
@@ -1143,72 +1256,109 @@ export function computeVisualSimilarityGroups(
     const n = nodes.length;
     if (n < 2) return;
 
-    const parent = Array.from({ length: n }, (_, i) => i);
-    const find = (x: number): number => {
-      let r = x;
-      while (parent[r] !== r) r = parent[r];
-      let cur = x;
-      while (parent[cur] !== r) {
-        const nxt = parent[cur];
-        parent[cur] = r;
-        cur = nxt;
-      }
-      return r;
-    };
-    const unite = (a: number, b: number) => {
-      const ra = find(a);
-      const rb = find(b);
-      if (ra !== rb) parent[rb] = ra;
+    interface EdgeInfo {
+      i: number;
+      j: number;
+      similarityPct: number;
+      matchReason: VisualMatchReason;
+    }
+
+    const adj = new Map<number, Map<number, { similarityPct: number; matchReason: VisualMatchReason }>>();
+    const edges: EdgeInfo[] = [];
+
+    const isPairDismissed = (i: number, j: number): boolean => {
+      if (dismissedSet.size === 0) return false;
+      const pairKey = makeCanonicalPairKey(nodes[i].item.relPath, nodes[j].item.relPath);
+      return Boolean(pairKey && dismissedSet.has(pairKey));
     };
 
-    const bestEdgeByNode = new Map<
-      number,
-      { similarityPct: number; matchReason: VisualMatchReason }
-    >();
-    let matchedAny = false;
+    const isSameSha256 = (i: number, j: number): boolean => {
+      const shaA = (nodes[i].item.sha256 || '').toLowerCase();
+      const shaB = (nodes[j].item.sha256 || '').toLowerCase();
+      return Boolean(shaA && shaB && shaA === shaB);
+    };
 
     for (let i = 0; i < n; i += 1) {
       for (let j = i + 1; j < n; j += 1) {
-        const shaA = (nodes[i].item.sha256 || '').toLowerCase();
-        const shaB = (nodes[j].item.sha256 || '').toLowerCase();
-        if (shaA && shaB && shaA === shaB) {
+        if (isPairDismissed(i, j)) continue;
+        if (isSameSha256(i, j)) {
           // Pure byte-identical SHA-256 duplicates are already handled by SHA-256 dedupe
           continue;
         }
         const cmp = comparePair(nodes[i], nodes[j]);
         if (!cmp.isMatch || !cmp.matchReason) continue;
-        matchedAny = true;
-        unite(i, j);
 
-        const prevI = bestEdgeByNode.get(i);
-        if (!prevI || cmp.similarityPct > prevI.similarityPct) {
-          bestEdgeByNode.set(i, {
-            similarityPct: cmp.similarityPct,
-            matchReason: cmp.matchReason,
-          });
-        }
-        const prevJ = bestEdgeByNode.get(j);
-        if (!prevJ || cmp.similarityPct > prevJ.similarityPct) {
-          bestEdgeByNode.set(j, {
-            similarityPct: cmp.similarityPct,
-            matchReason: cmp.matchReason,
-          });
-        }
+        const info = { similarityPct: cmp.similarityPct, matchReason: cmp.matchReason };
+        if (!adj.has(i)) adj.set(i, new Map());
+        if (!adj.has(j)) adj.set(j, new Map());
+        adj.get(i)!.set(j, info);
+        adj.get(j)!.set(i, info);
+        edges.push({ i, j, similarityPct: cmp.similarityPct, matchReason: cmp.matchReason });
       }
     }
 
-    if (!matchedAny) return;
+    if (edges.length === 0) return;
 
-    const compMap = new Map<number, number[]>();
-    for (let i = 0; i < n; i += 1) {
-      if (!bestEdgeByNode.has(i)) continue;
-      const root = find(i);
-      const list = compMap.get(root) || [];
-      list.push(i);
-      compMap.set(root, list);
+    // Sort strongest direct matches first for deterministic highest-similarity disjoint cliques
+    edges.sort(
+      (a, b) =>
+        b.similarityPct - a.similarityPct ||
+        nodes[a.i].item.relPath.localeCompare(nodes[b.i].item.relPath) ||
+        nodes[a.j].item.relPath.localeCompare(nodes[b.j].item.relPath)
+    );
+
+    // Pairwise compatibility for Complete-Linkage Clique membership:
+    // Every member in a clique MUST directly match every other member (or be byte-identical SHA-256)
+    // AND must NOT be in dismissedPairs.
+    const areDirectlyCompatible = (u: number, v: number): boolean => {
+      if (u === v) return true;
+      if (isPairDismissed(u, v)) return false;
+      if (adj.get(u)?.has(v)) return true;
+      return isSameSha256(u, v);
+    };
+
+    const assigned = new Set<number>();
+    const cliques: number[][] = [];
+
+    for (const seed of edges) {
+      if (assigned.has(seed.i) || assigned.has(seed.j)) continue;
+      const clique: number[] = [seed.i, seed.j];
+
+      // Gather unassigned candidates that are directly compatible with BOTH seed endpoints
+      const seedNeighbors = new Set<number>();
+      for (const nb of adj.get(seed.i)?.keys() ?? []) {
+        if (!assigned.has(nb) && nb !== seed.j && areDirectlyCompatible(nb, seed.j)) {
+          seedNeighbors.add(nb);
+        }
+      }
+      for (const nb of adj.get(seed.j)?.keys() ?? []) {
+        if (!assigned.has(nb) && nb !== seed.i && areDirectlyCompatible(nb, seed.i)) {
+          seedNeighbors.add(nb);
+        }
+      }
+
+      // Rank candidates by highest average direct similarity to the seed pair
+      const rankedCandidates = Array.from(seedNeighbors).sort((a, b) => {
+        const score = (idx: number) =>
+          (adj.get(idx)?.get(seed.i)?.similarityPct ?? 100) +
+          (adj.get(idx)?.get(seed.j)?.similarityPct ?? 100);
+        return score(b) - score(a) || nodes[a].item.relPath.localeCompare(nodes[b].item.relPath);
+      });
+
+      // Strict Complete-Linkage gate: candidate joins ONLY if directly compatible with ALL current clique members
+      for (const cand of rankedCandidates) {
+        if (clique.every((member) => areDirectlyCompatible(cand, member))) {
+          clique.push(cand);
+        }
+      }
+
+      for (const member of clique) {
+        assigned.add(member);
+      }
+      cliques.push(clique);
     }
 
-    for (const memberIndices of compMap.values()) {
+    for (const memberIndices of cliques) {
       if (memberIndices.length < 2) continue;
       const memberRelPaths = memberIndices
         .map((idx) => nodes[idx].item.relPath)
@@ -1223,11 +1373,29 @@ export function computeVisualSimilarityGroups(
       let groupSimPct = 0;
       let groupReason: VisualMatchReason =
         mediaKind === 'video' ? 'Kesilmiş Video İkizi' : 'Görsel İkiz (Format/Boyut)';
-      for (const idx of memberIndices) {
-        const edge = bestEdgeByNode.get(idx);
-        if (edge && edge.similarityPct >= groupSimPct) {
-          groupSimPct = edge.similarityPct;
-          groupReason = edge.matchReason;
+      const bestWithinClique = new Map<
+        number,
+        { similarityPct: number; matchReason: VisualMatchReason }
+      >();
+
+      for (let a = 0; a < memberIndices.length; a += 1) {
+        const u = memberIndices[a];
+        for (let b = a + 1; b < memberIndices.length; b += 1) {
+          const v = memberIndices[b];
+          const edge = adj.get(u)?.get(v);
+          if (!edge) continue;
+          if (edge.similarityPct >= groupSimPct) {
+            groupSimPct = edge.similarityPct;
+            groupReason = edge.matchReason;
+          }
+          const prevU = bestWithinClique.get(u);
+          if (!prevU || edge.similarityPct > prevU.similarityPct) {
+            bestWithinClique.set(u, edge);
+          }
+          const prevV = bestWithinClique.get(v);
+          if (!prevV || edge.similarityPct > prevV.similarityPct) {
+            bestWithinClique.set(v, edge);
+          }
         }
       }
 
@@ -1241,7 +1409,7 @@ export function computeVisualSimilarityGroups(
 
       for (const idx of memberIndices) {
         const rel = nodes[idx].item.relPath;
-        const edge = bestEdgeByNode.get(idx);
+        const edge = bestWithinClique.get(idx);
         annotationsByRelPath[makeCacheKey(rel)] = {
           visualSimilarGroupId: groupId,
           visualSimilarityPct: edge?.similarityPct ?? groupSimPct,
@@ -1420,8 +1588,12 @@ export async function scanVisualDuplicatesInArchive(
     }
   }
 
-  // Persist atomically whenever entries changed or stale entries were pruned
-  const cacheFilePath = await writeVisualFingerprintCacheAtomic(rootReal, nextEntries);
+  // Persist atomically whenever entries changed or stale entries were pruned (preserving dismissedPairs!)
+  const cacheFilePath = await writeVisualFingerprintCacheAtomic(
+    rootReal,
+    nextEntries,
+    cacheDoc.dismissedPairs
+  );
 
   const remainingToCompute = Math.max(0, missingFiles.length - (computedNow + failedCount));
   const comparableItems: VisualComparableItem[] = diskFiles.map((df) => ({
@@ -1434,7 +1606,8 @@ export async function scanVisualDuplicatesInArchive(
 
   const { groups, annotationsByRelPath } = computeVisualSimilarityGroups(
     comparableItems,
-    nextEntries
+    nextEntries,
+    cacheDoc.dismissedPairs
   );
 
   return {
