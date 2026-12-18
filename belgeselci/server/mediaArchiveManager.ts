@@ -511,6 +511,20 @@ function buildDeterministicFsId(relPath: string): string {
   return `arch_${hash}`;
 }
 
+export function buildArchivePreviewUrl(
+  id: string,
+  sha256?: string,
+  sizeBytes?: number,
+  mtimeMs?: number
+): string {
+  const cleanSha = typeof sha256 === 'string' ? sha256.trim() : '';
+  const versionTag =
+    cleanSha.length >= 8
+      ? cleanSha.slice(0, 8)
+      : `${Math.max(0, Number(sizeBytes) || 0)}_${Math.round(Number(mtimeMs) || 0)}`;
+  return `/api/archive/file/${encodeURIComponent(id)}?v=${encodeURIComponent(versionTag)}`;
+}
+
 function scanMediaFilesRecursive(rootDir: string): Array<{
   absPath: string;
   relPath: string;
@@ -642,7 +656,7 @@ async function buildArchiveBaseSnapshot(options: {
   onEventLoopYield?: () => void;
 }): Promise<ArchiveBaseScanSnapshot> {
   const rootReal = getRealRoot(options.mediaLibraryRoot);
-  const { items: indexedRecords } = readLocalLibraryDoc(options.localLibraryJsonPath);
+  const { rawDoc, items: indexedRecords } = readLocalLibraryDoc(options.localLibraryJsonPath);
 
   const byRelPath = new Map<string, ArchiveLibraryRecord>();
   for (let i = 0; i < indexedRecords.length; i++) {
@@ -670,18 +684,26 @@ async function buildArchiveBaseSnapshot(options: {
   const diskFiles = scanMediaFilesRecursive(rootReal);
   throwIfAborted();
 
+  // v5.2.15-hotfix: Strictly check sizeBytes staleness! If disk file size changed (e.g. overwritten
+  // with a new 16:9 Nano Banana render) or sizeBytes is missing, NEVER reuse stale width/height/sha256.
+  const isRecordMetaStale = (rec: ArchiveLibraryRecord | undefined, sizeBytes: number): boolean =>
+    !rec ||
+    typeof rec.sizeBytes !== 'number' ||
+    !Number.isFinite(rec.sizeBytes) ||
+    rec.sizeBytes <= 0 ||
+    rec.sizeBytes !== sizeBytes;
+
   // Compute SHA-256 fingerprints to detect exact duplicates deterministically.
-  // v5.2.15: Skip disk hashing when local_library.json already has sha256 + matching sizeBytes!
+  // Skip disk hashing ONLY when local_library.json has matching sizeBytes and a valid sha256.
   const hashCounts = new Map<string, number>();
   const fileHashes = new Map<string, string>();
   for (let i = 0; i < diskFiles.length; i++) {
     throwIfAborted();
     const df = diskFiles[i];
     const rec = byRelPath.get(df.relPath.toLowerCase());
-    const recSizeMatches =
-      typeof rec?.sizeBytes !== 'number' || rec.sizeBytes <= 0 || rec.sizeBytes === df.sizeBytes;
+    const metaStale = isRecordMetaStale(rec, df.sizeBytes);
     let sha =
-      recSizeMatches && typeof rec?.sha256 === 'string' && rec.sha256.length >= 16
+      !metaStale && typeof rec?.sha256 === 'string' && rec.sha256.length >= 16
         ? rec.sha256
         : '';
     if (!sha && df.sizeBytes > 0) {
@@ -713,6 +735,7 @@ async function buildArchiveBaseSnapshot(options: {
   const categoriesSet = new Set<string>();
   const erasSet = new Set<string>();
   const visualCacheDoc = readVisualFingerprintCacheSync(rootReal);
+  let staleIndexedRecordsUpdated = 0;
 
   for (let i = 0; i < diskFiles.length; i++) {
     throwIfAborted();
@@ -722,27 +745,55 @@ async function buildArchiveBaseSnapshot(options: {
     const sha = fileHashes.get(df.relPath.toLowerCase()) || '';
     const isDuplicate = Boolean(sha && (hashCounts.get(sha) || 0) > 1);
 
-    const recSizeMatches =
-      typeof rec?.sizeBytes !== 'number' || rec.sizeBytes <= 0 || rec.sizeBytes === df.sizeBytes;
-    let width = recSizeMatches && typeof rec?.width === 'number' && rec.width > 0 ? rec.width : 0;
-    let height = recSizeMatches && typeof rec?.height === 'number' && rec.height > 0 ? rec.height : 0;
+    const metaStale = isRecordMetaStale(rec, df.sizeBytes);
+    let width = !metaStale && typeof rec?.width === 'number' && rec.width > 0 ? rec.width : 0;
+    let height = !metaStale && typeof rec?.height === 'number' && rec.height > 0 ? rec.height : 0;
     if (df.mediaKind === 'image') {
       if (df.sizeBytes === 0) {
         width = 0;
         height = 0;
-      } else if (width === 0 || height === 0) {
+      } else if (metaStale || width === 0 || height === 0) {
         const dims = probeImageDimensionsSync(df.absPath);
         if (dims) {
           width = dims.width;
           height = dims.height;
         }
       }
-    } else if (df.mediaKind === 'video' && (width === 0 || height === 0)) {
-      if (cachedFp && typeof cachedFp.width === 'number' && cachedFp.width > 0) {
-        width = cachedFp.width;
+    } else if (df.mediaKind === 'video' && (metaStale || width === 0 || height === 0)) {
+      const fpFresh = Boolean(
+        cachedFp &&
+          cachedFp.sizeBytes === df.sizeBytes &&
+          typeof cachedFp.width === 'number' &&
+          cachedFp.width > 0 &&
+          typeof cachedFp.height === 'number' &&
+          cachedFp.height > 0
+      );
+      if (fpFresh && cachedFp) {
+        width = cachedFp.width!;
+        height = cachedFp.height!;
+      } else if (typeof rec?.width === 'number' && rec.width > 0 && typeof rec?.height === 'number' && rec.height > 0) {
+        width = rec.width;
+        height = rec.height;
       }
-      if (cachedFp && typeof cachedFp.height === 'number' && cachedFp.height > 0) {
-        height = cachedFp.height;
+    }
+
+    // Heal stale indexed record in local_library.json while preserving titleTr, category, era, tagsTr, descriptionTr
+    if (rec) {
+      const needsSync =
+        metaStale ||
+        (width > 0 && height > 0 && (rec.width !== width || rec.height !== height)) ||
+        (Boolean(sha) && rec.sha256 !== sha);
+      if (needsSync) {
+        rec.sizeBytes = df.sizeBytes;
+        if (width > 0 && height > 0) {
+          rec.width = width;
+          rec.height = height;
+          rec.orientation = width > height ? 'landscape' : height > width ? 'portrait' : 'square';
+        }
+        if (sha) {
+          rec.sha256 = sha;
+        }
+        staleIndexedRecordsUpdated += 1;
       }
     }
     const resolvedDurationSec =
@@ -864,12 +915,24 @@ async function buildArchiveBaseSnapshot(options: {
         : {}),
       sha256: sha,
       indexed: Boolean(rec),
-      previewUrl: `/api/archive/file/${encodeURIComponent(id)}`,
+      previewUrl: buildArchivePreviewUrl(id, sha, df.sizeBytes, df.mtimeMs),
     });
 
     if (i > 0 && i % ARCHIVE_EVENT_LOOP_YIELD_EVERY === 0) {
       await yieldToEventLoop(options.onEventLoopYield);
     }
+  }
+
+  // Persist atomically healed sizeBytes/width/height/orientation/sha256 back to local_library.json
+  // so overwritten Nano Banana 16:9 files permanently replace stale 4:3 dimensions on first open.
+  if (
+    staleIndexedRecordsUpdated > 0 &&
+    !options.signal?.aborted &&
+    fs.existsSync(options.localLibraryJsonPath)
+  ) {
+    await writeLocalLibraryDoc(options.localLibraryJsonPath, rawDoc, indexedRecords).catch(
+      () => undefined
+    );
   }
 
   // v5.2.15: Read cached grouped similarity results first (0ms cache hit), or compute asynchronously
@@ -1515,7 +1578,12 @@ export async function renameArchiveItem(options: {
         : {}),
       sha256: String(target.sha256 || ''),
       indexed: true,
-      previewUrl: `/api/archive/file/${encodeURIComponent(cleanId)}`,
+      previewUrl: buildArchivePreviewUrl(
+        cleanId,
+        String(target.sha256 || ''),
+        finalStat.size,
+        finalStat.mtimeMs
+      ),
     };
   } else {
     const refreshed = await listArchiveItems({
@@ -2791,6 +2859,7 @@ export async function exportArchiveItemsCopyPack(options: {
   localLibraryJsonPath: string;
   ids?: string[];
   onlyImages?: boolean;
+  onlyNon16By9?: boolean;
 }): Promise<ArchiveCopyPackResult> {
   const archiveReal = getRealRoot(options.mediaLibraryRoot);
   await fsp.mkdir(archiveReal, { recursive: true });
@@ -2805,6 +2874,8 @@ export async function exportArchiveItemsCopyPack(options: {
   const cleanIds = Array.isArray(options.ids)
     ? options.ids.map((v) => String(v || '').trim()).filter(Boolean)
     : [];
+  const enforceNon16By9 =
+    typeof options.onlyNon16By9 === 'boolean' ? options.onlyNon16By9 : cleanIds.length === 0;
 
   const listed = await listArchiveItems({
     mediaLibraryRoot: archiveReal,
@@ -2816,6 +2887,10 @@ export async function exportArchiveItemsCopyPack(options: {
   let candidates = requestedSet
     ? listed.items.filter((it) => requestedSet.has(it.id))
     : listed.items;
+
+  if (enforceNon16By9) {
+    candidates = candidates.filter((it) => it.qualityFlags.includes('non_16_9'));
+  }
 
   if (options.onlyImages) {
     candidates = candidates.filter((it) => it.mediaKind === 'image');
@@ -3374,4 +3449,265 @@ export async function runDeepArchiveAudit(
     details,
   };
 }
+
+export interface ArchiveReplaceFileResult {
+  ok: true;
+  item: ArchiveManagedItem;
+  oldFilename: string;
+  newFilename: string;
+  oldRelPath: string;
+  newRelPath: string;
+  width: number;
+  height: number;
+  sizeBytes: number;
+  is16By9: boolean;
+}
+
+const MAX_ARCHIVE_REPLACE_FILE_BYTES = 40 * 1024 * 1024;
+
+function detectImageFormatFromBuffer(
+  buf: Buffer
+): { ext: '.png' | '.jpg' | '.webp'; compatibleExts: string[] } | null {
+  if (!Buffer.isBuffer(buf) || buf.length < 12) return null;
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  ) {
+    return { ext: '.png', compatibleExts: ['.png'] };
+  }
+  // JPEG: FF D8 FF
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return { ext: '.jpg', compatibleExts: ['.jpg', '.jpeg'] };
+  }
+  // WebP: RIFF....WEBP
+  if (
+    buf[0] === 0x52 &&
+    buf[1] === 0x49 &&
+    buf[2] === 0x46 &&
+    buf[3] === 0x46 &&
+    buf[8] === 0x57 &&
+    buf[9] === 0x45 &&
+    buf[10] === 0x42 &&
+    buf[11] === 0x50
+  ) {
+    return { ext: '.webp', compatibleExts: ['.webp'] };
+  }
+  return null;
+}
+
+/**
+ * v5.2.15-hotfix: Safely replaces an existing archive image file inside `media-library/`
+ * (strict root-jail, magic-byte & dimension verified, atomic write, preserves titleTr/category/era/tagsTr/descriptionTr).
+ * NEVER writes outside `mediaLibraryRoot` and NEVER touches `projects/`.
+ */
+export async function replaceArchiveItemFile(options: {
+  id: string;
+  fileBuffer: Buffer;
+  originalFilename?: string;
+  mediaLibraryRoot: string;
+  localLibraryJsonPath: string;
+}): Promise<ArchiveReplaceFileResult> {
+  const cleanId = String(options.id || '').trim();
+  if (
+    !cleanId ||
+    cleanId.includes('..') ||
+    cleanId.includes('/') ||
+    cleanId.includes('\\') ||
+    cleanId.includes('\0')
+  ) {
+    throw new Error('Geçersiz arşiv öğesi ID.');
+  }
+
+  const fileBuffer = options.fileBuffer;
+  if (!Buffer.isBuffer(fileBuffer) || fileBuffer.length < 24) {
+    throw new Error('Yüklenen görsel dosyası boş veya geçersiz.');
+  }
+  if (fileBuffer.length > MAX_ARCHIVE_REPLACE_FILE_BYTES) {
+    throw new Error('Yüklenen görsel dosyası çok büyük (en fazla 40 MB).');
+  }
+
+  const detectedFormat = detectImageFormatFromBuffer(fileBuffer);
+  if (!detectedFormat) {
+    throw new Error('Desteklenmeyen dosya biçimi. Yalnızca geçerli PNG, JPG veya WebP görselleri kabul edilir.');
+  }
+
+  const rootReal = getRealRoot(options.mediaLibraryRoot);
+  const listed = await listArchiveItems({
+    mediaLibraryRoot: rootReal,
+    localLibraryJsonPath: options.localLibraryJsonPath,
+  });
+  const existing = listed.items.find((it) => it.id === cleanId);
+  if (!existing) {
+    throw new Error(`Arşiv öğesi bulunamadı (${cleanId}).`);
+  }
+  if (existing.mediaKind !== 'image') {
+    throw new Error('Tek tık 16:9 görsel değiştirme yalnızca resim öğeleri için desteklenir.');
+  }
+
+  const srcCheck = resolveStrictlyInsideMediaLibrary(rootReal, existing.relPath);
+  if (!srcCheck.safe) {
+    throw new Error(`Güvenlik kalkanı: ${srcCheck.reason}`);
+  }
+
+  const targetDirAbs = path.dirname(srcCheck.absPath);
+  const oldExt = path.extname(srcCheck.absPath).toLowerCase();
+  const oldStem = path.basename(srcCheck.absPath, path.extname(srcCheck.absPath));
+  const keepSameExt = detectedFormat.compatibleExts.includes(oldExt);
+
+  let finalAbsPath = srcCheck.absPath;
+  if (!keepSameExt) {
+    let candidateAbs = path.join(targetDirAbs, `${oldStem}${detectedFormat.ext}`);
+    let suffix = 2;
+    while (
+      fs.existsSync(candidateAbs) &&
+      path.resolve(candidateAbs).toLowerCase() !== path.resolve(srcCheck.absPath).toLowerCase()
+    ) {
+      candidateAbs = path.join(targetDirAbs, `${oldStem}_${suffix}${detectedFormat.ext}`);
+      suffix += 1;
+    }
+    finalAbsPath = candidateAbs;
+  }
+
+  const destCheck = resolveStrictlyInsideMediaLibrary(rootReal, finalAbsPath);
+  if (!destCheck.safe) {
+    throw new Error(`Güvenlik kalkanı (hedef yol): ${destCheck.reason}`);
+  }
+
+  const tempName = `.replace_${process.pid}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}${detectedFormat.ext}`;
+  const tempAbs = path.join(targetDirAbs, tempName);
+  const tempCheck = resolveStrictlyInsideMediaLibrary(rootReal, tempAbs);
+  if (!tempCheck.safe) {
+    throw new Error(`Güvenlik kalkanı (geçici yol): ${tempCheck.reason}`);
+  }
+
+  let dims: { width: number; height: number } | null = null;
+  try {
+    await fsp.writeFile(tempCheck.absPath, fileBuffer);
+    dims = probeImageDimensionsSync(tempCheck.absPath);
+    if (!dims || dims.width <= 0 || dims.height <= 0) {
+      throw new Error('Yüklenen görselin genişlik/yükseklik bilgisi okunamadı (bozuk görsel).');
+    }
+    await fsp.rename(tempCheck.absPath, destCheck.absPath);
+  } catch (err) {
+    await fsp.unlink(tempCheck.absPath).catch(() => undefined);
+    throw err;
+  }
+
+  const pathChanged =
+    path.resolve(destCheck.absPath).toLowerCase() !== path.resolve(srcCheck.absPath).toLowerCase();
+  if (pathChanged && fs.existsSync(srcCheck.absPath)) {
+    await fsp.unlink(srcCheck.absPath).catch(() => undefined);
+  }
+
+  const finalStat = await fsp.stat(destCheck.absPath);
+  const sha256 = crypto.createHash('sha256').update(fileBuffer).digest('hex');
+  const width = dims.width;
+  const height = dims.height;
+  const orientation = width > height ? 'landscape' : height > width ? 'portrait' : 'square';
+  const newFilename = path.basename(destCheck.absPath);
+
+  const { rawDoc, items } = readLocalLibraryDoc(options.localLibraryJsonPath);
+  const existingRelLower = srcCheck.relPath.toLowerCase();
+  let recIdx = items.findIndex((r) => String(r.id || '') === cleanId);
+  if (recIdx < 0) {
+    recIdx = items.findIndex((r) => {
+      const p = getRecordPath(r);
+      if (!p) return false;
+      const c = resolveStrictlyInsideMediaLibrary(rootReal, p);
+      return c.safe && c.relPath.toLowerCase() === existingRelLower;
+    });
+  }
+
+  if (recIdx >= 0) {
+    const rec = items[recIdx];
+    items[recIdx] = {
+      ...rec,
+      id: cleanId,
+      filePath: destCheck.relPath,
+      filename: newFilename,
+      mediaKind: 'image',
+      sizeBytes: finalStat.size,
+      width,
+      height,
+      orientation,
+      sha256,
+    };
+  } else {
+    items.push({
+      id: cleanId,
+      filePath: destCheck.relPath,
+      filename: newFilename,
+      mediaKind: 'image',
+      sizeBytes: finalStat.size,
+      width,
+      height,
+      orientation,
+      sha256,
+      category: existing.category,
+      era: existing.era,
+      titleTr: existing.titleTr,
+      ...(existing.descriptionTr ? { descriptionTr: existing.descriptionTr } : {}),
+      tagsTr: existing.tagsTr,
+      tagsEn: existing.tagsEn,
+      qualityNote: existing.qualityNote,
+    });
+  }
+
+  await writeLocalLibraryDoc(options.localLibraryJsonPath, rawDoc, items);
+
+  // Clear in-flight archive base scan cache for this root so subsequent calls read fresh dimensions immediately
+  const dedupeKey = `${rootReal}|${path.resolve(options.localLibraryJsonPath)}`;
+  inFlightArchiveBasePromises.delete(dedupeKey);
+
+  const qualityFlags = computeQualityFlags({
+    mediaKind: 'image',
+    width,
+    height,
+    isDuplicate: false,
+    isBadName: existing.hasBadName,
+    category: existing.category,
+    tagsTr: existing.tagsTr,
+    tagsEn: existing.tagsEn,
+  });
+
+  const updatedItem: ArchiveManagedItem = {
+    ...existing,
+    id: cleanId,
+    relPath: destCheck.relPath,
+    filename: newFilename,
+    sizeBytes: finalStat.size,
+    mtimeMs: finalStat.mtimeMs,
+    width,
+    height,
+    aspectRatio: Number((width / height).toFixed(3)),
+    qualityFlags,
+    hasProblem: qualityFlags.some(
+      (f) => f === 'corrupt' || f === 'low_res' || f === 'non_16_9' || f === 'duplicate'
+    ),
+    sha256,
+    indexed: true,
+    previewUrl: buildArchivePreviewUrl(cleanId, sha256, finalStat.size, finalStat.mtimeMs),
+  };
+
+  return {
+    ok: true,
+    item: updatedItem,
+    oldFilename: existing.filename,
+    newFilename,
+    oldRelPath: srcCheck.relPath,
+    newRelPath: destCheck.relPath,
+    width,
+    height,
+    sizeBytes: finalStat.size,
+    is16By9: !qualityFlags.includes('non_16_9'),
+  };
+}
+
 

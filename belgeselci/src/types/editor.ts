@@ -1651,6 +1651,19 @@ export interface ArchiveRenameResponse {
   newRelPath: string;
 }
 
+export interface ArchiveReplaceFileResponse {
+  ok: boolean;
+  item: ArchiveManagedItem;
+  oldFilename: string;
+  newFilename: string;
+  oldRelPath: string;
+  newRelPath: string;
+  width: number;
+  height: number;
+  sizeBytes: number;
+  is16By9: boolean;
+}
+
 export interface ArchiveCleanNameSuggestion {
   id: string;
   titleTr: string;

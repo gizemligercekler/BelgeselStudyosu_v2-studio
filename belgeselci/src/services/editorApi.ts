@@ -12,6 +12,7 @@ import {
   ArchivePatchInput,
   ArchiveRenameInput,
   ArchiveRenameResponse,
+  ArchiveReplaceFileResponse,
   ArchiveVisualDuplicateScanResponse,
   AtmosphereFxMode,
   BrandMusicTrackInfo,
@@ -5617,6 +5618,34 @@ export async function renameArchiveItemApi(
       body: JSON.stringify(payload),
     },
     'Arşiv Öğesi Yeniden Adlandırma',
+    signal
+  );
+  if (!result.ok) {
+    throw new Error(result.errorMessage);
+  }
+  return result.data;
+}
+
+export async function replaceArchiveItemFileApi(
+  itemId: string,
+  file: File,
+  signal?: AbortSignal
+): Promise<ArchiveReplaceFileResponse> {
+  const mime =
+    file.type && /^image\/(png|jpeg|jpg|webp)$/i.test(file.type)
+      ? file.type
+      : 'application/octet-stream';
+  const result = await runSingleFetch<ArchiveReplaceFileResponse>(
+    `/api/archive/items/${encodeURIComponent(itemId)}/replace-file`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': mime,
+        'x-original-filename': encodeURIComponent(file.name || 'replaced_image.png'),
+      },
+      body: file,
+    },
+    'Arşiv 16:9 Görsel Değiştirme',
     signal
   );
   if (!result.ok) {

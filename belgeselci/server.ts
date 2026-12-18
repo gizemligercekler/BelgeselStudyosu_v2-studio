@@ -230,6 +230,7 @@ import {
   exportArchiveItemsCopyPack,
   listArchiveItems,
   renameArchiveItem,
+  replaceArchiveItemFile,
   resolveArchiveItemFileById,
   runDeepArchiveAudit,
   scanArchiveVisualDuplicates,
@@ -22273,6 +22274,7 @@ KURALLAR:
         return;
       }
 
+      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
       res.setHeader('Content-Length', String(fileSize));
       const stream = fs.createReadStream(found.absPath);
       stream.on('error', () => {
@@ -22290,6 +22292,65 @@ KURALLAR:
       res.status(500).json({ error: msg });
     }
   });
+
+  // v5.2.15-hotfix: Single-click 16:9 image replacement strictly inside media-library/ (never touches projects/)
+  app.post(
+    '/api/archive/items/:id/replace-file',
+    express.raw({
+      type: ['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'application/octet-stream'],
+      limit: '40mb',
+    }),
+    async (req: Request, res: Response) => {
+      try {
+        const id = String(req.params.id || '').trim();
+        if (!id || id.includes('..') || id.includes('/') || id.includes('\\') || id.includes('\0')) {
+          res.status(400).json({ error: 'Geçersiz arşiv dosya ID.' });
+          return;
+        }
+
+        let fileBuffer: Buffer | null = null;
+        let originalFilename = '';
+        if (Buffer.isBuffer(req.body) && req.body.length > 0) {
+          fileBuffer = req.body;
+          const rawHeaderName = String(req.headers['x-original-filename'] || '').trim();
+          try {
+            originalFilename = rawHeaderName ? decodeURIComponent(rawHeaderName) : '';
+          } catch {
+            originalFilename = rawHeaderName;
+          }
+        } else if (req.body && typeof req.body === 'object') {
+          const payload = req.body as { base64Data?: unknown; filename?: unknown };
+          const rawB64 = String(payload.base64Data || '').trim();
+          if (rawB64) {
+            const stripped = rawB64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '');
+            fileBuffer = Buffer.from(stripped, 'base64');
+          }
+          originalFilename = String(payload.filename || '').trim();
+        }
+
+        if (!fileBuffer || fileBuffer.length < 24) {
+          res.status(400).json({ error: 'Geçerli bir PNG/JPG/WebP görsel dosyası gönderilmedi.' });
+          return;
+        }
+
+        const result = await replaceArchiveItemFile({
+          id,
+          fileBuffer,
+          originalFilename,
+          mediaLibraryRoot: ARCHIVE_ROOT_DIR,
+          localLibraryJsonPath: LOCAL_LIBRARY_JSON,
+        });
+        inFlightArchiveListPromises.clear();
+        res.json(result);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Arşiv görseli değiştirilemedi.';
+        console.error('[POST /api/archive/items/:id/replace-file] error:', msg);
+        const status =
+          msg.includes('bulunamadı') ? 404 : msg.includes('Geçersiz') || msg.includes('Desteklenmeyen') || msg.includes('bozuk') ? 400 : 500;
+        res.status(status).json({ error: msg });
+      }
+    }
+  );
 
   app.patch('/api/archive/items/:id', async (req: Request, res: Response) => {
     try {
@@ -22450,6 +22511,7 @@ KURALLAR:
         localLibraryJsonPath: LOCAL_LIBRARY_JSON,
         ...(ids && ids.length > 0 ? { ids } : {}),
         ...(typeof body.onlyImages === 'boolean' ? { onlyImages: body.onlyImages } : {}),
+        onlyNon16By9: true,
       });
       res.json(result);
     } catch (err) {

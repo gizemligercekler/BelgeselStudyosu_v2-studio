@@ -46,6 +46,7 @@ import {
   fetchArchiveItemsApi,
   fetchPendingMediaIntake,
   renameArchiveItemApi,
+  replaceArchiveItemFileApi,
   scanVisualDuplicatesApi,
   searchStockMedia,
   StockDownloadResponse,
@@ -324,7 +325,9 @@ const ArchiveManagerCard: React.FC<{
   selected: boolean;
   isDeleting: boolean;
   isSavingEdit: boolean;
+  isReplacingFile?: boolean;
   visualTwinMode?: boolean;
+  forceContainPreview?: boolean;
   onToggleSelect: () => void;
   onSuggestCleanName: () => Promise<ArchiveCleanNameSuggestion | null>;
   onSaveEdit: (patch: {
@@ -335,18 +338,23 @@ const ArchiveManagerCard: React.FC<{
     qualityNote: string;
     renameDiskFile: boolean;
   }) => Promise<void>;
+  onReplaceFile?: (file: File) => Promise<void>;
   onDeleteSingle: () => Promise<void>;
 }> = ({
   item,
   selected,
   isDeleting,
   isSavingEdit,
+  isReplacingFile = false,
   visualTwinMode = false,
+  forceContainPreview = false,
   onToggleSelect,
   onSuggestCleanName,
   onSaveEdit,
+  onReplaceFile,
   onDeleteSingle,
 }) => {
+  const replaceFileInputRef = useRef<HTMLInputElement | null>(null);
   const [editing, setEditing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [titleInput, setTitleInput] = useState(item.titleTr || item.filename || '');
@@ -362,6 +370,8 @@ const ArchiveManagerCard: React.FC<{
   const [isSuggestingName, setIsSuggestingName] = useState(false);
   const [suggestedFilenamePreview, setSuggestedFilenamePreview] = useState('');
   const [mediaLoadError, setMediaLoadError] = useState(false);
+  const isNon169 = item.qualityFlags.includes('non_16_9');
+  const useContainPreview = Boolean(forceContainPreview || isNon169);
 
   useEffect(() => {
     setMediaLoadError(false);
@@ -468,7 +478,7 @@ const ArchiveManagerCard: React.FC<{
             onMouseLeave={(e) => {
               e.currentTarget.pause();
             }}
-            className="h-full w-full object-cover"
+            className={`h-full w-full ${useContainPreview ? 'object-contain bg-black' : 'object-cover'}`}
           />
         ) : (
           <img
@@ -476,7 +486,7 @@ const ArchiveManagerCard: React.FC<{
             alt={item.titleTr || item.filename}
             loading="lazy"
             onError={() => setMediaLoadError(true)}
-            className="h-full w-full object-cover"
+            className={`h-full w-full ${useContainPreview ? 'object-contain bg-black' : 'object-cover'}`}
           />
         )}
 
@@ -692,7 +702,7 @@ const ArchiveManagerCard: React.FC<{
             </div>
           </div>
         ) : (
-          <div className="flex items-center justify-between gap-1.5 border-t border-white/[0.06] pt-2">
+          <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-white/[0.06] pt-2">
             <button
               type="button"
               onClick={() => setEditing(true)}
@@ -701,9 +711,40 @@ const ArchiveManagerCard: React.FC<{
               <Pencil className="h-3 w-3 text-[#D99B26]" />
               <span>Tasnif Et</span>
             </button>
+            {item.mediaKind === 'image' && onReplaceFile && (isNon169 || forceContainPreview) && (
+              <>
+                <input
+                  ref={replaceFileInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  onChange={(e) => {
+                    const selectedFile = e.target.files?.[0];
+                    e.currentTarget.value = '';
+                    if (selectedFile) {
+                      void onReplaceFile(selectedFile);
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  data-testid="archive-replace-16-9-btn"
+                  disabled={isReplacingFile || isDeleting}
+                  onClick={() => replaceFileInputRef.current?.click()}
+                  title="Bu arşiv görselini yeni 16:9 dosya ile yerinde değiştir (başlık, kategori ve etiketler korunur; projeler etkilenmez)"
+                  className="flex items-center justify-center gap-1 rounded border border-[#D99B26]/45 bg-[#D99B26]/15 px-2 py-1 text-[11px] font-medium text-[#FDE68A] transition-colors hover:border-[#D99B26]/75 hover:bg-[#D99B26]/25 disabled:opacity-50"
+                >
+                  {isReplacingFile ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <span>🖼️ 16:9 Değiştir</span>
+                  )}
+                </button>
+              </>
+            )}
             <button
               type="button"
-              disabled={isDeleting}
+              disabled={isDeleting || isReplacingFile}
               onClick={() => setConfirmDelete(true)}
               title="Yalnızca media-library/ arşivinden sil (projeler etkilenmez)"
               className="flex items-center justify-center gap-1 rounded border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[11px] font-medium text-rose-200 transition-colors hover:border-rose-400/60 hover:bg-rose-500/20 disabled:opacity-50"
@@ -782,6 +823,7 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const [isDeletingArchive, setIsDeletingArchive] = useState(false);
   const [savingItemId, setSavingItemId] = useState<string | null>(null);
+  const [replacingItemId, setReplacingItemId] = useState<string | null>(null);
   const [isExportingProject, setIsExportingProject] = useState(false);
   const [isCopyingNon169Pack, setIsCopyingNon169Pack] = useState(false);
 
@@ -1779,15 +1821,66 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
     }
   };
 
+  const handleReplaceArchiveFile = async (itemId: string, file: File) => {
+    setReplacingItemId(itemId);
+    setArchiveError(null);
+    setArchiveNotice(null);
+    try {
+      const prevWasNon169 =
+        archiveItems.find((it) => it.id === itemId)?.qualityFlags.includes('non_16_9') ?? false;
+      const res = await replaceArchiveItemFileApi(itemId, file);
+      setArchiveItems((prev) => {
+        const mapped = prev.map((it) => (it.id === itemId ? res.item : it));
+        if (archiveFilterChip === 'non_16_9' && res.is16By9) {
+          return mapped.filter((it) => it.id !== itemId);
+        }
+        return mapped;
+      });
+      if (prevWasNon169 && res.is16By9) {
+        setArchiveStats((prev) => {
+          if (!prev) return prev;
+          const nextNon169 = Math.max(0, (prev.non16By9Count ?? prev.non169 ?? 0) - 1);
+          return {
+            ...prev,
+            non169: nextNon169,
+            non16By9Count: nextNon169,
+          };
+        });
+        setSelectedArchiveIds((prev) => {
+          if (!prev.has(itemId)) return prev;
+          const next = new Set(prev);
+          next.delete(itemId);
+          return next;
+        });
+      }
+      setArchiveNotice(
+        `✓ Görsel yerinde güncellendi: ${res.item.titleTr} (${res.width}×${res.height}${
+          res.is16By9 ? ' · 16:9 ✓' : ' · hâlâ 16:9 Dışı'
+        })`
+      );
+      void loadArchiveItems({ silent: true });
+      onArchiveUpdated?.();
+    } catch (err) {
+      setArchiveError(
+        err instanceof Error ? err.message : 'Arşiv görseli yeni dosya ile değiştirilemedi.'
+      );
+    } finally {
+      setReplacingItemId(null);
+    }
+  };
+
   const handleCopyNon169Pack = async () => {
     if (isCopyingNon169Pack) return;
     setIsCopyingNon169Pack(true);
     setArchiveError(null);
     setArchiveNotice(null);
     try {
-      const selectedIds = Array.from(selectedArchiveIds);
+      const non169IdSet = new Set(
+        archiveItems.filter((it) => it.qualityFlags.includes('non_16_9')).map((it) => it.id)
+      );
+      const selectedNon169 = Array.from(selectedArchiveIds).filter((id) => non169IdSet.has(id));
       const res = await exportNon169ArchivePackApi(
-        selectedIds.length > 0 ? { ids: selectedIds } : undefined
+        selectedNon169.length > 0 ? { ids: selectedNon169 } : undefined
       );
       setArchiveNotice(
         res.copiedCount > 0
@@ -2094,11 +2187,43 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
 
     return [...exactGroups, ...perceptualGroups];
   }, [archiveFilterChip, archiveItems]);
+  const displayedArchiveItems = useMemo(() => {
+    if (archiveFilterChip === 'non_16_9') {
+      return archiveItems.filter((it) => it.qualityFlags.includes('non_16_9'));
+    }
+    if (archiveFilterChip === 'image') {
+      return archiveItems.filter((it) => it.mediaKind === 'image');
+    }
+    if (archiveFilterChip === 'video') {
+      return archiveItems.filter((it) => it.mediaKind === 'video');
+    }
+    if (archiveFilterChip === 'problematic') {
+      return archiveItems.filter((it) => it.hasProblem);
+    }
+    if (archiveFilterChip === 'bad_name') {
+      return archiveItems.filter((it) => it.hasBadName);
+    }
+    return archiveItems;
+  }, [archiveFilterChip, archiveItems]);
+
+  const non16By9Count =
+    archiveStats?.non16By9Count ??
+    archiveStats?.non169 ??
+    archiveItems.filter((it) => it.qualityFlags.includes('non_16_9')).length;
+  const selectedNon169Count = useMemo(() => {
+    if (selectedArchiveIds.size === 0) return 0;
+    let c = 0;
+    for (const it of displayedArchiveItems) {
+      if (it.qualityFlags.includes('non_16_9') && selectedArchiveIds.has(it.id)) c += 1;
+    }
+    return c;
+  }, [displayedArchiveItems, selectedArchiveIds]);
+
   const visibleArchiveItems = useMemo(
-    () => archiveItems.slice(0, archiveVisibleCount),
-    [archiveItems, archiveVisibleCount]
+    () => displayedArchiveItems.slice(0, archiveVisibleCount),
+    [displayedArchiveItems, archiveVisibleCount]
   );
-  const remainingArchiveCount = Math.max(0, archiveItems.length - visibleArchiveItems.length);
+  const remainingArchiveCount = Math.max(0, displayedArchiveItems.length - visibleArchiveItems.length);
 
   const content = (
     <div
@@ -2778,12 +2903,10 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
                 disabled={
                   isCopyingNon169Pack ||
                   archiveLoading ||
-                  (selectedArchiveIds.size > 0
-                    ? selectedArchiveIds.size === 0
-                    : archiveItems.length === 0)
+                  (selectedNon169Count > 0 ? false : non16By9Count === 0)
                 }
                 onClick={() => void handleCopyNon169Pack()}
-                title="Orijinal dosyalara dokunmadan seçili veya listelenen 16:9 dışı görselleri yalnızca KOPYA olarak media-library/_nano_banana_16_9_paket/ klasörüne çıkar"
+                title="Orijinal dosyalara dokunmadan seçili veya tüm gerçek 16:9 dışı görselleri yalnızca KOPYA olarak media-library/_nano_banana_16_9_paket/ klasörüne çıkar"
                 className="flex items-center gap-1.5 rounded-md border border-[#D99B26]/55 bg-[#D99B26]/18 px-2.5 py-1 text-[11px] font-semibold text-[#FDE68A] transition-colors hover:bg-[#D99B26]/30 disabled:opacity-45"
               >
                 {isCopyingNon169Pack ? (
@@ -2795,7 +2918,7 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
                   {isCopyingNon169Pack
                     ? 'Kopyalanıyor...'
                     : `📦 Nano Banana 16:9 Klasörüne Kopyala (${
-                        selectedArchiveIds.size > 0 ? selectedArchiveIds.size : archiveItems.length
+                        selectedNon169Count > 0 ? selectedNon169Count : non16By9Count
                       })`}
                 </span>
               </button>
@@ -2890,7 +3013,7 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
               <Loader2 className="h-4 w-4 animate-spin text-[#D99B26]" />
               <span>Medya arşivi analiz ediliyor...</span>
             </div>
-          ) : archiveItems.length === 0 ? (
+          ) : displayedArchiveItems.length === 0 ? (
             <div className="flex min-h-0 flex-1 items-center justify-center py-10 text-center text-xs text-[#64748B]">
               Bu filtreye uyan arşiv medyası bulunamadı.
             </div>
@@ -3012,9 +3135,12 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
                     selected={selectedArchiveIds.has(item.id)}
                     isDeleting={isDeletingArchive}
                     isSavingEdit={savingItemId === item.id}
+                    isReplacingFile={replacingItemId === item.id}
+                    forceContainPreview={archiveFilterChip === 'non_16_9'}
                     onToggleSelect={() => handleToggleArchiveSelect(item.id)}
                     onSuggestCleanName={() => handleSuggestArchiveCleanName(item.id)}
                     onSaveEdit={(patch) => handleSaveArchiveEdit(item.id, patch)}
+                    onReplaceFile={(file) => handleReplaceArchiveFile(item.id, file)}
                     onDeleteSingle={() => handleDeleteArchiveIds([item.id])}
                   />
                 ))}
@@ -3028,13 +3154,13 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
                   <span className="text-[11px] text-[#94A3B8]">
                     Gösterilen:{' '}
                     <strong className="font-mono text-[#E2E8F0]">{visibleArchiveItems.length}</strong>{' '}
-                    / <span className="font-mono">{archiveItems.length}</span> öğe
+                    / <span className="font-mono">{displayedArchiveItems.length}</span> öğe
                   </span>
                   <button
                     type="button"
                     onClick={() =>
                       setArchiveVisibleCount((prev) =>
-                        Math.min(archiveItems.length, prev + ARCHIVE_PAGE_STEP)
+                        Math.min(displayedArchiveItems.length, prev + ARCHIVE_PAGE_STEP)
                       )
                     }
                     className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[#D99B26]/50 bg-[#D99B26]/15 px-3.5 py-1.5 text-xs font-medium text-[#FDE68A] transition-colors hover:border-[#D99B26]/80 hover:bg-[#D99B26]/25"
@@ -3046,10 +3172,10 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setArchiveVisibleCount(archiveItems.length)}
+                    onClick={() => setArchiveVisibleCount(displayedArchiveItems.length)}
                     className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-white/[0.14] bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-[#CBD5E1] transition-colors hover:border-white/25 hover:bg-white/[0.1] hover:text-[#F1F5F9]"
                   >
-                    <span>Tümünü Göster ({archiveItems.length})</span>
+                    <span>Tümünü Göster ({displayedArchiveItems.length})</span>
                   </button>
                 </div>
               )}

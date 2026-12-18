@@ -24,7 +24,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   cleanArchiveNames,
+  exportArchiveItemsCopyPack,
   listArchiveItems,
+  replaceArchiveItemFile,
 } from '../server/mediaArchiveManager.ts';
 import { resolveFfmpegBinary } from '../server/qualityAuditor.ts';
 import {
@@ -813,16 +815,19 @@ async function runTests(): Promise<void> {
       assert.ok(
         drawerSrc.includes('archiveLoadAbortRef') &&
           drawerSrc.includes('errorDetail') &&
-          drawerSrc.includes('anında durduruldu'),
-        'StockMediaPickerDrawer.tsx must include archiveLoadAbortRef, instant Durdur idle reset, and errorDetail surfacing'
+          drawerSrc.includes('anında durduruldu') &&
+          drawerSrc.includes('object-contain') &&
+          drawerSrc.includes('16:9 Değiştir'),
+        'StockMediaPickerDrawer.tsx must include archiveLoadAbortRef, instant Durdur idle reset, errorDetail surfacing, object-contain, and 16:9 Değiştir'
       );
 
       const serverSrc = await fsp.readFile(path.join(BELGESELCI_ROOT, 'server.ts'), 'utf8');
       assert.ok(
         serverSrc.includes('attachRequestDisconnectAbort') &&
           serverSrc.includes('inFlightArchiveListPromises') &&
-          serverSrc.includes('verifySelectedArchiveMediaWithVision'),
-        'server.ts must wire disconnect abort propagation, in-flight archive list deduplication, and Vision curator verification'
+          serverSrc.includes('verifySelectedArchiveMediaWithVision') &&
+          serverSrc.includes('/api/archive/items/:id/replace-file'),
+        'server.ts must wire disconnect abort propagation, in-flight archive list deduplication, Vision curator verification, and replace-file route'
       );
 
       const guideHtml = await fsp.readFile(
@@ -836,13 +841,237 @@ async function runTests(): Promise<void> {
       assert.ok(guideHtml.includes('v4.8.2'), 'Offline guide must preserve v4.8.2 reference');
       assert.ok(guideHtml.includes('(00:23)'), 'Offline guide must preserve (00:23) reference');
       assert.ok(guideHtml.includes('v5.2.15'), 'Offline guide must include v5.2.15 highlights & changelog');
+      assert.ok(guideHtml.includes('16:9 Değiştir'), 'Offline guide must document 16:9 Değiştir hotfix');
 
       ok(
-        `Harness (03_curator.md), Durdur/errorDetail UI & Kılavuz (0 CDN, ${inlineSvgCount} inline <svg>, v4.8.2, (00:23), v5.2.15) doğrulandı`
+        `Harness (03_curator.md), Durdur/errorDetail/16:9 Değiştir UI & Kılavuz (0 CDN, ${inlineSvgCount} inline <svg>, v4.8.2, (00:23), v5.2.15) doğrulandı`
       );
     }
 
-    console.log(`\n✅ TÜM v5.2.15 TESTLERİ BAŞARIYLA GEÇTİ (${passed}/${passed}, 0 canlı LLM çağrısı).`);
+    // -------------------------------------------------------------------------
+    // TEST 5 (v5.2.15-hotfix): Stale sizeBytes/width/height Auto-Refresh,
+    // Strict non_16_9 Filter (1217x684 low_res excluded) & Root-Jailed replaceArchiveItemFile
+    // -------------------------------------------------------------------------
+    {
+      const hotfixRoot = path.join(tmpRoot, 'hotfix_16_9_archive');
+      const catDir = path.join(hotfixRoot, 'Antik_Mimari');
+      await fsp.mkdir(catDir, { recursive: true });
+
+      // File A: Disk overwritten with REAL 16:9 (2688x1512) PNG, while local_library.json still has STALE 4:3 (1184x864) + old sizeBytes!
+      const overwrittenPath = path.join(catDir, 'antik_tapinak_overwritten.png');
+      const fresh169Buf = Buffer.concat([
+        buildMinimalPngBuffer(2688, 1512, 501),
+        Buffer.alloc(2048, 0x42), // make sizeBytes clearly different from stale record
+      ]);
+      await fsp.writeFile(overwrittenPath, fresh169Buf);
+      const fresh169Stat = await fsp.stat(overwrittenPath);
+
+      // File B: Real 16:9 (1217x684, aspect 1.779) that is ONLY low_res — MUST NOT enter non_16_9!
+      const lowRes169Path = path.join(catDir, 'antik_duvar_1217x684.png');
+      const lowRes169Buf = buildMinimalPngBuffer(1217, 684, 502);
+      await fsp.writeFile(lowRes169Path, lowRes169Buf);
+      const lowRes169Stat = await fsp.stat(lowRes169Path);
+
+      // File C: Genuine 4:3 (1184x864) image — MUST be the ONLY non_16_9 item!
+      const real43Path = path.join(catDir, 'antik_avlu_4x3.png');
+      const real43Buf = buildMinimalPngBuffer(1184, 864, 503);
+      await fsp.writeFile(real43Path, real43Buf);
+      const real43Stat = await fsp.stat(real43Path);
+
+      const localLibPath = path.join(hotfixRoot, 'local_library.json');
+      await fsp.writeFile(
+        localLibPath,
+        JSON.stringify(
+          {
+            version: 1,
+            items: [
+              {
+                id: 'item_overwritten_nano',
+                filePath: 'Antik_Mimari/antik_tapinak_overwritten.png',
+                filename: 'antik_tapinak_overwritten.png',
+                mediaKind: 'image',
+                // Deliberately stale 4:3 dimensions & old sizeBytes & old sha256
+                width: 1184,
+                height: 864,
+                sizeBytes: 999,
+                sha256: '0000000000000000000000000000000000000000000000000000000000000000',
+                category: 'Antik_Mimari',
+                era: 'Antik Çağ',
+                titleTr: 'Antik Tapınak Girişi',
+                descriptionTr: 'Taş merdivenli antik tapınak girişi.',
+                tagsTr: ['tapınak', 'antik'],
+                tagsEn: ['temple'],
+              },
+              {
+                id: 'item_lowres_16_9',
+                filePath: 'Antik_Mimari/antik_duvar_1217x684.png',
+                filename: 'antik_duvar_1217x684.png',
+                mediaKind: 'image',
+                width: 1217,
+                height: 684,
+                sizeBytes: lowRes169Stat.size,
+                sha256: crypto.createHash('sha256').update(lowRes169Buf).digest('hex'),
+                category: 'Antik_Mimari',
+                era: 'Antik Çağ',
+                titleTr: 'Antik Taş Duvar',
+                tagsTr: ['duvar'],
+                tagsEn: ['wall'],
+              },
+              {
+                id: 'item_real_4_3',
+                filePath: 'Antik_Mimari/antik_avlu_4x3.png',
+                filename: 'antik_avlu_4x3.png',
+                mediaKind: 'image',
+                width: 1184,
+                height: 864,
+                sizeBytes: real43Stat.size,
+                sha256: crypto.createHash('sha256').update(real43Buf).digest('hex'),
+                category: 'Antik_Mimari',
+                era: 'Antik Çağ',
+                titleTr: 'Antik Mermer Avlu',
+                descriptionTr: 'Sütunlu antik mermer avlu görünümü.',
+                tagsTr: ['avlu', 'mermer'],
+                tagsEn: ['courtyard'],
+              },
+            ],
+          },
+          null,
+          2
+        ),
+        'utf8'
+      );
+
+      // 1) Stale 4:3 record MUST auto-refresh to 2688x1512 (16:9), drop non_16_9, and heal local_library.json!
+      const allListed = await listArchiveItems({
+        mediaLibraryRoot: hotfixRoot,
+        localLibraryJsonPath: localLibPath,
+      });
+
+      const healedItem = allListed.items.find((it) => it.id === 'item_overwritten_nano');
+      assert.ok(healedItem, 'Overwritten archive item must exist');
+      assert.equal(healedItem.width, 2688, 'Stale width 1184 must be replaced by fresh disk width 2688');
+      assert.equal(healedItem.height, 1512, 'Stale height 864 must be replaced by fresh disk height 1512');
+      assert.equal(healedItem.sizeBytes, fresh169Stat.size, 'sizeBytes must match fresh disk file');
+      assert.equal(
+        healedItem.qualityFlags.includes('non_16_9'),
+        false,
+        'Overwritten 2688x1512 item must NO LONGER carry non_16_9 flag'
+      );
+      assert.ok(
+        healedItem.previewUrl.includes('?v='),
+        `previewUrl must carry cache-busting ?v= query param (got: ${healedItem.previewUrl})`
+      );
+
+      // Verify local_library.json was atomically healed while preserving titleTr/category/era/tagsTr/descriptionTr
+      const syncedDoc = JSON.parse(await fsp.readFile(localLibPath, 'utf8')) as {
+        items: Array<Record<string, unknown>>;
+      };
+      const syncedRec = syncedDoc.items.find((r) => r.id === 'item_overwritten_nano');
+      assert.ok(syncedRec, 'Healed record must remain in local_library.json');
+      assert.equal(syncedRec.width, 2688, 'local_library.json width must be atomically synced to 2688');
+      assert.equal(syncedRec.height, 1512, 'local_library.json height must be atomically synced to 1512');
+      assert.equal(syncedRec.sizeBytes, fresh169Stat.size, 'local_library.json sizeBytes must be synced');
+      assert.equal(syncedRec.titleTr, 'Antik Tapınak Girişi', 'titleTr must be preserved on stale sync');
+      assert.equal(syncedRec.category, 'Antik_Mimari', 'category must be preserved on stale sync');
+
+      // 2) 1217x684 (low_res but 16:9) MUST NOT leak into non_16_9 filter or Nano Banana copy pack!
+      const non169Only = await listArchiveItems({
+        mediaLibraryRoot: hotfixRoot,
+        localLibraryJsonPath: localLibPath,
+        filters: { quality: 'non_16_9' },
+      });
+      assert.equal(
+        allListed.stats.non16By9Count,
+        1,
+        `Only genuine 4:3 image should be counted in non16By9Count (got=${allListed.stats.non16By9Count})`
+      );
+      assert.equal(
+        non169Only.items.length,
+        1,
+        `non_16_9 filter must exclude 1217x684 low_res 16:9 and return only 1 real 4:3 item (got=${non169Only.items.length})`
+      );
+      assert.equal(non169Only.items[0].id, 'item_real_4_3');
+
+      const packRes = await exportArchiveItemsCopyPack({
+        mediaLibraryRoot: hotfixRoot,
+        localLibraryJsonPath: localLibPath,
+        onlyNon16By9: true,
+      });
+      assert.equal(
+        packRes.copiedCount,
+        1,
+        `Nano Banana 16:9 copy pack must copy ONLY the 1 genuine non_16_9 image (got=${packRes.copiedCount})`
+      );
+      assert.equal(packRes.copiedItems[0].id, 'item_real_4_3');
+
+      // 3) Root-jailed replaceArchiveItemFile: block traversal & non-image payloads, then replace 4:3 -> 16:9!
+      await assert.rejects(
+        () =>
+          replaceArchiveItemFile({
+            id: '../escape',
+            fileBuffer: buildMinimalPngBuffer(1920, 1080, 504),
+            mediaLibraryRoot: hotfixRoot,
+            localLibraryJsonPath: localLibPath,
+          }),
+        /Geçersiz arşiv öğesi ID/,
+        'Path traversal ID must be rejected'
+      );
+      await assert.rejects(
+        () =>
+          replaceArchiveItemFile({
+            id: 'item_real_4_3',
+            fileBuffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'),
+            mediaLibraryRoot: hotfixRoot,
+            localLibraryJsonPath: localLibPath,
+          }),
+        /Desteklenmeyen dosya biçimi/,
+        'Non-raster SVG/script payload must be rejected by magic-byte check'
+      );
+
+      const new169Payload = Buffer.concat([
+        buildMinimalPngBuffer(2688, 1512, 505),
+        Buffer.alloc(1024, 0x77),
+      ]);
+      const replaced = await replaceArchiveItemFile({
+        id: 'item_real_4_3',
+        fileBuffer: new169Payload,
+        originalFilename: 'nano_banana_2688x1512.png',
+        mediaLibraryRoot: hotfixRoot,
+        localLibraryJsonPath: localLibPath,
+      });
+
+      assert.equal(replaced.ok, true);
+      assert.equal(replaced.width, 2688);
+      assert.equal(replaced.height, 1512);
+      assert.equal(replaced.is16By9, true);
+      assert.equal(replaced.item.qualityFlags.includes('non_16_9'), false);
+      assert.equal(replaced.item.titleTr, 'Antik Mermer Avlu', 'Metadata titleTr must be preserved');
+      assert.equal(replaced.item.category, 'Antik_Mimari', 'Metadata category must be preserved');
+      assert.equal(
+        replaced.item.descriptionTr,
+        'Sütunlu antik mermer avlu görünümü.',
+        'Metadata descriptionTr must be preserved'
+      );
+      assert.ok(replaced.item.previewUrl.includes('?v='), 'Replaced item previewUrl must be cache-busted');
+
+      // After replacement, non_16_9 list must now be 0!
+      const afterReplaceNon169 = await listArchiveItems({
+        mediaLibraryRoot: hotfixRoot,
+        localLibraryJsonPath: localLibPath,
+        filters: { quality: 'non_16_9' },
+      });
+      assert.equal(
+        afterReplaceNon169.items.length,
+        0,
+        'After replacing the last 4:3 image with 2688x1512, non_16_9 list must be empty'
+      );
+
+      ok(
+        `v5.2.15-hotfix: bayat 1184x864 -> taze 2688x1512 otomatik senkron + ?v= cache-bust, 1217x684 (16:9 low_res) non_16_9 dışı, Nano Banana pack=1, root-jail replaceArchiveItemFile (4:3 -> 16:9, meta korundu) doğrulandı`
+      );
+    }
+
+    console.log(`\n✅ TÜM v5.2.15 + HOTFIX TESTLERİ BAŞARIYLA GEÇTİ (${passed}/${passed}, 0 canlı LLM çağrısı).`);
   } finally {
     await fsp.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
   }
