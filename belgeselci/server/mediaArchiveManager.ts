@@ -35,6 +35,7 @@ import {
 } from './services/mediaIntakeClassifier.ts';
 import {
   computeVisualSimilarityGroups,
+  isVisualFingerprintEntryFresh,
   readVisualFingerprintCacheSync,
   scanVisualDuplicatesInArchive,
   ScanVisualDuplicatesResult,
@@ -220,8 +221,10 @@ export interface ArchiveListStats {
   unifiedSimilarCount: number;
   unifiedSimilarGroups: number;
   visualFingerprintsCached: number;
+  unscannedVisualCount: number;
   deepAuditedCount: number;
   deepUnauditedCount: number;
+  unauditedDeepCount: number;
   untagged: number;
   badNames: number;
   totalSizeBytes: number;
@@ -843,6 +846,16 @@ export async function listArchiveItems(options: {
     (i) => i.isDuplicate || Boolean(i.visualSimilarGroupId)
   ).length;
   const deepAuditedCount = managedItems.filter((i) => Boolean(i.deepAuditedAt)).length;
+  const unauditedDeepCount = Math.max(0, managedItems.length - deepAuditedCount);
+  const freshVisualFingerprintsCount = managedItems.filter((i) =>
+    isVisualFingerprintEntryFresh(
+      visualCacheDoc.entries[i.relPath.toLowerCase()],
+      i.sizeBytes,
+      Math.round(i.mtimeMs),
+      i.mediaKind
+    )
+  ).length;
+  const unscannedVisualCount = Math.max(0, managedItems.length - freshVisualFingerprintsCount);
   const stats: ArchiveListStats = {
     total: managedItems.length,
     images: managedItems.filter((i) => i.mediaKind === 'image').length,
@@ -859,9 +872,11 @@ export async function listArchiveItems(options: {
     visualSimilarGroups: visualSim.groups.length,
     unifiedSimilarCount,
     unifiedSimilarGroups: duplicateGroups + visualSim.groups.length,
-    visualFingerprintsCached: Object.keys(visualCacheDoc.entries).length,
+    visualFingerprintsCached: freshVisualFingerprintsCount,
+    unscannedVisualCount,
     deepAuditedCount,
-    deepUnauditedCount: Math.max(0, managedItems.length - deepAuditedCount),
+    deepUnauditedCount: unauditedDeepCount,
+    unauditedDeepCount,
     untagged: managedItems.filter((i) => i.qualityFlags.includes('untagged')).length,
     badNames: managedItems.filter((i) => i.hasBadName).length,
     totalSizeBytes: managedItems.reduce((sum, i) => sum + i.sizeBytes, 0),

@@ -66,8 +66,6 @@ type ArchiveFilterChip =
   | 'visual_similar'
   | 'bad_name';
 
-type DeepAuditScopeMode = 'resume' | 'restart_scope';
-
 const ARCHIVE_INITIAL_PAGE_SIZE = 60;
 const ARCHIVE_PAGE_STEP = 60;
 
@@ -809,7 +807,6 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
     percent: number;
     groupsFound: number;
   } | null>(null);
-  const [deepAuditScopeMode, setDeepAuditScopeMode] = useState<DeepAuditScopeMode>('resume');
   const [deepAuditProgress, setDeepAuditProgress] = useState<{
     done: number;
     total: number;
@@ -1356,7 +1353,7 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
     deepAuditAbortRef.current?.abort();
   };
 
-  const handleRunDeepArchiveAudit = async () => {
+  const handleRunDeepArchiveAudit = async (options?: { restartFromScratch?: boolean }) => {
     if (deepAuditProgress !== null) return;
     setArchiveError(null);
     setArchiveNotice(null);
@@ -1364,14 +1361,19 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
     const controller = new AbortController();
     deepAuditAbortRef.current = controller;
 
-    const restartScope = deepAuditScopeMode === 'restart_scope';
+    const restartScope = Boolean(options?.restartFromScratch);
     const targetCategory = archiveCategoryFilter || undefined;
     const AUDIT_BATCH_SIZE = 6;
 
     let totalDone = 0;
     let totalVerified = 0;
     let totalFixed = 0;
-    let totalScope = archiveStats?.deepUnauditedCount ?? archiveStats?.total ?? archiveItems.length;
+    let totalScope = restartScope
+      ? (archiveStats?.total ?? archiveItems.length)
+      : (archiveStats?.unauditedDeepCount ??
+        archiveStats?.deepUnauditedCount ??
+        archiveStats?.total ??
+        archiveItems.length);
     let lastRemaining = totalScope;
     let stoppedWarning: string | null = null;
     let firstPass = true;
@@ -1435,8 +1437,8 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
       } else if (totalDone === 0 && lastRemaining === 0) {
         setArchiveNotice(
           targetCategory
-            ? `✓ "${targetCategory}" kategorisindeki tüm öğeler zaten denetlenmiş. Baştan kontrol etmek için "Seçili Kategoriyi Baştan Tara" seçebilirsiniz.`
-            : '✓ Arşivdeki tüm öğeler zaten denetlenmiş. Baştan kontrol etmek için "Tümünü Baştan Tara" seçebilirsiniz.'
+            ? `✓ "${targetCategory}" kategorisindeki tüm öğeler zaten denetlenmiş. Baştan taramak için "🔍 Derin İsim Denetimi (Baştan)" düğmesine tıklayabilirsiniz.`
+            : '✓ Arşivdeki tüm öğeler zaten denetlenmiş. Baştan taramak için "🔍 Derin İsim Denetimi (Baştan)" düğmesine tıklayabilirsiniz.'
         );
       } else {
         setArchiveNotice(
@@ -1767,7 +1769,20 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
     }
     return (archiveStats?.duplicates ?? 0) + (archiveStats?.visualSimilarCount ?? 0);
   }, [archiveStats]);
-  const deepUnauditedCount = archiveStats?.deepUnauditedCount ?? archiveStats?.total ?? 0;
+  const unscannedVisualCount =
+    typeof archiveStats?.unscannedVisualCount === 'number'
+      ? archiveStats.unscannedVisualCount
+      : Math.max(
+          0,
+          (archiveStats?.total ?? archiveItems.length) -
+            (archiveStats?.visualFingerprintsCached ?? 0)
+        );
+  const deepAuditedCount = archiveStats?.deepAuditedCount ?? 0;
+  const unauditedDeepCount =
+    archiveStats?.unauditedDeepCount ??
+    archiveStats?.deepUnauditedCount ??
+    archiveStats?.total ??
+    0;
   const unifiedTwinGroups = useMemo(() => {
     if (archiveFilterChip !== 'visual_similar') return [];
     interface UnifiedTwinGroup {
@@ -2337,6 +2352,7 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
               ) : (
                 <button
                   type="button"
+                  data-testid="visual-twin-scan-btn"
                   disabled={
                     isClassifyingIntake ||
                     bulkCleanProgress !== null ||
@@ -2345,14 +2361,17 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
                     (archiveStats?.total ?? archiveItems.length) < 2
                   }
                   onClick={() => void handleScanVisualDuplicates()}
-                  title="0 Kota (dHash): Format/boyut değişmiş resimleri, 4:3→16:9 genişletilmiş kopyaları ve başı-sonu kesilmiş video ikizlerini bulur (ASLA otomatik silmez)"
+                  title="0 Kota (Çift-Eksen dHash + 8×8 RGB): Format/boyut değişmiş resimleri, 4:3→16:9 genişletilmiş kopyaları ve başı-sonu kesilmiş video ikizlerini 0 yanlış pozitif ile bulur (ASLA otomatik silmez)"
                   className="flex items-center gap-1.5 rounded-md border border-cyan-400/45 bg-cyan-500/15 px-2.5 py-1 font-medium text-cyan-100 transition-colors hover:bg-cyan-500/25 disabled:opacity-45"
                 >
-                  <span>🪞 Görsel/Video İkiz Tara</span>
+                  <span>
+                    🪞 Görsel/Video İkiz Tara
+                    {unscannedVisualCount > 0 ? ` (Kalan ${unscannedVisualCount})` : ''}
+                  </span>
                 </button>
               )}
 
-              {/* 5. v5.2.11 — Optional Resumable Deep Archive Audit (Vision + Iconography + 10-Category Lock) */}
+              {/* 5. v5.2.11 / v5.2.13 — Optional Resumable Deep Archive Audit (Clean Button-Inline Counter, No Dropdown) */}
               {deepAuditProgress !== null ? (
                 <div
                   data-testid="deep-archive-audit-progress"
@@ -2377,6 +2396,7 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
+                    data-testid="deep-audit-run-btn"
                     disabled={
                       isClassifyingIntake ||
                       bulkCleanProgress !== null ||
@@ -2384,25 +2404,46 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
                       visualScanProgress !== null ||
                       (archiveStats?.total ?? archiveItems.length) === 0
                     }
-                    onClick={() => void handleRunDeepArchiveAudit()}
-                    title="İsteğe bağlı derin denetim: Gerçek görsel/video karesini Vision + 22 maddelik İkonografi Sözlüğü ile denetler, çelişkili başlık/kategorileri düzeltir ve kaldığı yerden devam eder"
+                    onClick={() =>
+                      void handleRunDeepArchiveAudit({
+                        restartFromScratch: unauditedDeepCount === 0,
+                      })
+                    }
+                    title={
+                      unauditedDeepCount > 0
+                        ? `Kaldığı yerden devam eder (${unauditedDeepCount} denetlenmemiş öğe): Gerçek görsel/video karesini Vision + 22 maddelik İkonografi Sözlüğü ile denetler`
+                        : 'Tüm arşiv denetlenmiş — tıklandığında seçili kapsamı baştan denetler'
+                    }
                     className="flex items-center gap-1.5 rounded-md border border-emerald-400/45 bg-emerald-500/15 px-2.5 py-1 font-medium text-emerald-100 transition-colors hover:bg-emerald-500/25 disabled:opacity-45"
                   >
-                    <span>🔍 Derin İsim Denetimi</span>
+                    <span>
+                      🔍 Derin İsim Denetimi
+                      {unauditedDeepCount > 0 ? ` (Kalan ${unauditedDeepCount})` : ' (Baştan)'}
+                    </span>
                   </button>
-                  <select
-                    value={deepAuditScopeMode}
-                    onChange={(e) => setDeepAuditScopeMode(e.target.value as DeepAuditScopeMode)}
-                    aria-label="Derin İsim Denetimi kapsamı"
-                    className="rounded-md border border-white/[0.1] bg-[#131924] px-2 py-1 text-[10px] text-[#CBD5E1] focus:border-emerald-400/60 focus:outline-none"
-                  >
-                    <option value="resume">Kaldığı Yerden (Kalan {deepUnauditedCount})</option>
-                    <option value="restart_scope">
-                      {archiveCategoryFilter
-                        ? `Seçili Kategoriyi Baştan Tara (${archiveCategoryFilter})`
-                        : 'Tüm Arşivi Baştan Tara'}
-                    </option>
-                  </select>
+                  {deepAuditedCount > 0 && unauditedDeepCount > 0 && (
+                    <button
+                      type="button"
+                      data-testid="deep-audit-reset-btn"
+                      disabled={
+                        isClassifyingIntake ||
+                        bulkCleanProgress !== null ||
+                        isDeduplicatingAll ||
+                        visualScanProgress !== null ||
+                        (archiveStats?.total ?? archiveItems.length) === 0
+                      }
+                      onClick={() => void handleRunDeepArchiveAudit({ restartFromScratch: true })}
+                      title={
+                        archiveCategoryFilter
+                          ? `Baştan Sıfırla: "${archiveCategoryFilter}" kategorisini baştan tara`
+                          : 'Baştan Sıfırla: Tüm arşivi baştan tara'
+                      }
+                      aria-label="Derin İsim Denetimini Baştan Sıfırla"
+                      className="flex items-center justify-center rounded-md border border-emerald-400/35 bg-emerald-500/10 px-1.5 py-1 text-xs font-semibold text-emerald-200 transition-colors hover:bg-emerald-500/25 disabled:opacity-45"
+                    >
+                      ↺
+                    </button>
+                  )}
                 </div>
               )}
             </div>

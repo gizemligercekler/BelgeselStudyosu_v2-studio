@@ -1608,8 +1608,10 @@ export interface ArchiveListStats {
   unifiedSimilarCount?: number;
   unifiedSimilarGroups?: number;
   visualFingerprintsCached?: number;
+  unscannedVisualCount?: number;
   deepAuditedCount?: number;
   deepUnauditedCount?: number;
+  unauditedDeepCount?: number;
   untagged: number;
   badNames: number;
   totalSizeBytes: number;
