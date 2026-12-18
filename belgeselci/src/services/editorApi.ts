@@ -2920,7 +2920,9 @@ export interface AutoClassifyMediaIntakeResponse {
   details: AutoClassifyMediaIntakeDetail[];
 }
 
-export async function fetchPendingMediaIntake(): Promise<PendingMediaIntakeResponse> {
+export async function fetchPendingMediaIntake(
+  signal?: AbortSignal
+): Promise<PendingMediaIntakeResponse> {
   const result = await runSingleFetch<PendingMediaIntakeResponse>(
     '/api/media/pending-intake',
     {
@@ -2931,7 +2933,8 @@ export async function fetchPendingMediaIntake(): Promise<PendingMediaIntakeRespo
         Pragma: 'no-cache',
       },
     },
-    'Bekleyen medya intake taraması'
+    'Bekleyen medya intake taraması',
+    signal
   );
   if (!result.ok) {
     throw new Error(result.errorMessage);

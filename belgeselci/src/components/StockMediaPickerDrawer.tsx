@@ -816,6 +816,8 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
   } | null>(null);
   const [dismissingGroupId, setDismissingGroupId] = useState<string | null>(null);
   const hasLoadedArchiveRef = useRef<boolean>(false);
+  const archiveLoadAbortRef = useRef<AbortController | null>(null);
+  const archiveLoadSeqRef = useRef<number>(0);
   const bulkCleanAbortRef = useRef<AbortController | null>(null);
   const intakeAbortRef = useRef<AbortController | null>(null);
   const visualScanAbortRef = useRef<AbortController | null>(null);
@@ -884,6 +886,7 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
   useEffect(() => {
     return () => {
       onBackgroundBusyChange?.(null);
+      archiveLoadAbortRef.current?.abort();
       bulkCleanAbortRef.current?.abort();
       intakeAbortRef.current?.abort();
       visualScanAbortRef.current?.abort();
@@ -893,6 +896,11 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
 
   const loadArchiveItems = useCallback(
     async (options?: { silent?: boolean; forceSpinner?: boolean }) => {
+      archiveLoadAbortRef.current?.abort();
+      const loadController = new AbortController();
+      archiveLoadAbortRef.current = loadController;
+      const loadSeq = ++archiveLoadSeqRef.current;
+
       const shouldShowSpinner =
         !options?.silent && (options?.forceSpinner === true || !hasLoadedArchiveRef.current);
       if (shouldShowSpinner) {
@@ -912,15 +920,21 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
             ? archiveFilterChip
             : 'all';
         const [res, intakeRes] = await Promise.all([
-          fetchArchiveItemsApi({
-            kind,
-            quality,
-            category: archiveCategoryFilter || undefined,
-            era: archiveEraFilter || undefined,
-            search: archiveSearch.trim() || undefined,
-          }),
-          fetchPendingMediaIntake().catch(() => null),
+          fetchArchiveItemsApi(
+            {
+              kind,
+              quality,
+              category: archiveCategoryFilter || undefined,
+              era: archiveEraFilter || undefined,
+              search: archiveSearch.trim() || undefined,
+            },
+            loadController.signal
+          ),
+          fetchPendingMediaIntake(loadController.signal).catch(() => null),
         ]);
+        if (loadController.signal.aborted || loadSeq !== archiveLoadSeqRef.current) {
+          return;
+        }
         hasLoadedArchiveRef.current = true;
         setArchiveItems(res.items || []);
         setArchiveStats(res.stats || null);
@@ -941,12 +955,24 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
           return next;
         });
       } catch (err) {
+        if (
+          loadController.signal.aborted ||
+          loadSeq !== archiveLoadSeqRef.current ||
+          (err as { name?: string })?.name === 'AbortError'
+        ) {
+          return;
+        }
         setArchiveError(
           err instanceof Error ? err.message : 'Medya arşivi yüklenemedi.'
         );
       } finally {
-        if (shouldShowSpinner) {
-          setArchiveLoading(false);
+        if (loadSeq === archiveLoadSeqRef.current) {
+          if (archiveLoadAbortRef.current === loadController) {
+            archiveLoadAbortRef.current = null;
+          }
+          if (shouldShowSpinner) {
+            setArchiveLoading(false);
+          }
         }
       }
     },
@@ -1032,6 +1058,11 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
 
   const handleStopClassifyIntake = () => {
     intakeAbortRef.current?.abort();
+    intakeAbortRef.current = null;
+    setIntakeProgress(null);
+    setIsClassifyingIntake(false);
+    setArchiveLoading(false);
+    setArchiveNotice('⏹️ Tasnif anında durduruldu (mevcut liste korundu).');
   };
 
   const handleClassifyPendingIntake = async () => {
@@ -1193,11 +1224,15 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
         );
       }
     } finally {
-      intakeAbortRef.current = null;
+      if (intakeAbortRef.current === controller) {
+        intakeAbortRef.current = null;
+      }
       setIntakeProgress(null);
       setIsClassifyingIntake(false);
-      await loadArchiveItems();
-      onArchiveUpdated?.();
+      if (!controller.signal.aborted) {
+        await loadArchiveItems({ silent: true });
+        onArchiveUpdated?.();
+      }
     }
   };
 
@@ -1229,6 +1264,7 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
     const BATCH_SIZE = 10;
     let cleanedTotal = 0;
     let errorTotal = 0;
+    const errorDetails: string[] = [];
 
     try {
       for (let offset = 0; offset < targetIds.length; offset += BATCH_SIZE) {
@@ -1244,8 +1280,16 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
           editorSettings,
           controller.signal
         );
+        if (controller.signal.aborted) break;
         cleanedTotal += res.cleanedCount || 0;
-        errorTotal += res.errors?.length || 0;
+        const batchErrors = Array.isArray(res.errors) ? res.errors : [];
+        errorTotal += batchErrors.length;
+        for (const errItem of batchErrors) {
+          const detail = String(errItem.errorDetail || errItem.reason || '').trim();
+          if (detail) {
+            errorDetails.push(`${errItem.id}: ${detail}`);
+          }
+        }
         const nextDone = Math.min(targetIds.length, offset + batchIds.length);
         setBulkCleanProgress({ done: nextDone, total: targetIds.length });
       }
@@ -1260,33 +1304,46 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
             errorTotal > 0 ? ` (${errorTotal} hata)` : ''
           }.`
         );
+        if (errorDetails.length > 0) {
+          const preview = errorDetails.slice(0, 3).join(' · ');
+          const extra = errorDetails.length > 3 ? ` (+${errorDetails.length - 3} daha)` : '';
+          setArchiveError(`İsim temizliği hata detayı: ${preview}${extra}`);
+        }
+        await loadArchiveItems({ silent: true });
+        onArchiveUpdated?.();
       }
-      await loadArchiveItems();
-      onArchiveUpdated?.();
     } catch (err) {
       if (controller.signal.aborted || (err as { name?: string })?.name === 'AbortError') {
         setArchiveNotice(
           `⏹️ Toplu isim temizliği durduruldu (${cleanedTotal}/${targetIds.length} öğe güncellendi).`
         );
-        await loadArchiveItems();
-        onArchiveUpdated?.();
       } else {
         setArchiveError(
           err instanceof Error ? err.message : 'Toplu isim temizliği sırasında hata oluştu.'
         );
       }
     } finally {
-      bulkCleanAbortRef.current = null;
+      if (bulkCleanAbortRef.current === controller) {
+        bulkCleanAbortRef.current = null;
+      }
       setBulkCleanProgress(null);
     }
   };
 
   const handleStopBulkClean = () => {
     bulkCleanAbortRef.current?.abort();
+    bulkCleanAbortRef.current = null;
+    setBulkCleanProgress(null);
+    setArchiveLoading(false);
+    setArchiveNotice('⏹️ Toplu isim temizliği anında durduruldu (mevcut liste korundu).');
   };
 
   const handleStopVisualScan = () => {
     visualScanAbortRef.current?.abort();
+    visualScanAbortRef.current = null;
+    setVisualScanProgress(null);
+    setArchiveLoading(false);
+    setArchiveNotice('⏹️ Görsel/Video ikiz taraması anında durduruldu (mevcut liste korundu).');
   };
 
   const handleScanVisualDuplicates = async () => {
@@ -1338,31 +1395,37 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
           `✓ ${lastTotal} medya tarandı · ${lastGroupsCount} algısal ikiz grubunda ${lastSimilarCount} benzer öğe bulundu (hiçbir dosya otomatik silinmedi).`
         );
         setArchiveFilterChip('visual_similar');
+        await loadArchiveItems({ silent: true });
       } else {
         setArchiveNotice(
           `✓ ${lastTotal} medya tarandı · algısal görsel/video ikizi bulunamadı (0 Kota).`
         );
+        await loadArchiveItems({ silent: true });
       }
-      await loadArchiveItems();
     } catch (err) {
       if (controller.signal.aborted || (err as { name?: string })?.name === 'AbortError') {
         setArchiveNotice(
           `⏹️ Görsel/Video ikiz taraması durduruldu (${lastCached}/${lastTotal} önbellekte).`
         );
-        await loadArchiveItems();
       } else {
         setArchiveError(
           err instanceof Error ? err.message : 'Görsel/Video ikiz taraması başarısız oldu.'
         );
       }
     } finally {
-      visualScanAbortRef.current = null;
+      if (visualScanAbortRef.current === controller) {
+        visualScanAbortRef.current = null;
+      }
       setVisualScanProgress(null);
     }
   };
 
   const handleStopDeepAudit = () => {
     deepAuditAbortRef.current?.abort();
+    deepAuditAbortRef.current = null;
+    setDeepAuditProgress(null);
+    setArchiveLoading(false);
+    setArchiveNotice('⏹️ Derin İsim Denetimi anında durduruldu (mevcut liste korundu).');
   };
 
   const handleRunDeepArchiveAudit = async (options?: { restartFromScratch?: boolean }) => {
@@ -1446,35 +1509,38 @@ export const StockMediaPickerDrawer: React.FC<StockMediaPickerDrawerProps> = ({
         );
       } else if (stoppedWarning) {
         setArchiveError(stoppedWarning);
+        await loadArchiveItems({ silent: true });
+        onArchiveUpdated?.();
       } else if (totalDone === 0 && lastRemaining === 0) {
         setArchiveNotice(
           targetCategory
             ? `✓ "${targetCategory}" kategorisindeki tüm öğeler zaten denetlenmiş. Baştan taramak için "🔍 Derin İsim Denetimi (Baştan)" düğmesine tıklayabilirsiniz.`
             : '✓ Arşivdeki tüm öğeler zaten denetlenmiş. Baştan taramak için "🔍 Derin İsim Denetimi (Baştan)" düğmesine tıklayabilirsiniz.'
         );
+        await loadArchiveItems({ silent: true });
       } else {
         setArchiveNotice(
           `✓ Derin İsim Denetimi tamamlandı: ${totalDone} öğe incelendi · ✓ ${totalVerified} Doğrulandı · ✨ ${totalFixed} Düzeltildi${
             lastRemaining > 0 ? ` · kalan ${lastRemaining}` : ''
           }.`
         );
+        await loadArchiveItems({ silent: true });
+        onArchiveUpdated?.();
       }
-      await loadArchiveItems();
-      onArchiveUpdated?.();
     } catch (err) {
       if (controller.signal.aborted || (err as { name?: string })?.name === 'AbortError') {
         setArchiveNotice(
           `⏹️ Derin İsim Denetimi durduruldu (${totalDone} işlendi · ✓ ${totalVerified} Doğrulandı · ✨ ${totalFixed} Düzeltildi · kalan ${lastRemaining}).`
         );
-        await loadArchiveItems();
-        onArchiveUpdated?.();
       } else {
         setArchiveError(
           err instanceof Error ? err.message : 'Derin İsim Denetimi sırasında hata oluştu.'
         );
       }
     } finally {
-      deepAuditAbortRef.current = null;
+      if (deepAuditAbortRef.current === controller) {
+        deepAuditAbortRef.current = null;
+      }
       setDeepAuditProgress(null);
     }
   };

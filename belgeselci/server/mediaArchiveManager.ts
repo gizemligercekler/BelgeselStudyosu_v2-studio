@@ -20,9 +20,11 @@ import {
   auditArchiveItemsWithVision,
   buildCleanTurkishArchiveSlug,
   canonicalizeArchiveCategory,
+  cleanArchiveItemNamesWithLlm,
   computeFileSha256,
   detectBrokenArchiveName,
   hasMojibake,
+  IntakeLlmInvoker,
   IntakeVideoFrameExtractor,
   IntakeVisionInvoker,
   isMeaninglessFilename,
@@ -36,9 +38,10 @@ import {
   sanitizeCleanTurkishTitle,
 } from './services/mediaIntakeClassifier.ts';
 import {
-  computeVisualSimilarityGroups,
+  computeVisualSimilarityGroupsAsync,
   dismissVisualSimilarityPairs,
   isVisualFingerprintEntryFresh,
+  persistVisualSimilarityGroupsCache,
   readVisualFingerprintCacheSync,
   scanVisualDuplicatesInArchive,
   ScanVisualDuplicatesResult,
@@ -159,6 +162,7 @@ export interface ArchiveLibraryRecord {
   tagsEn?: string[];
   width?: number;
   height?: number;
+  sizeBytes?: number;
   durationSec?: number;
   orientation?: string;
   qualityScore?: number;
@@ -188,6 +192,7 @@ export interface ArchiveManagedItem {
   hasNonOfficialCategory?: boolean;
   era: string;
   titleTr: string;
+  descriptionTr?: string;
   tagsTr: string[];
   tagsEn: string[];
   qualityNote: string;
@@ -262,6 +267,7 @@ export interface ArchivePatchInput {
   category?: string;
   era?: string;
   titleTr?: string;
+  descriptionTr?: string;
   tagsTr?: string[];
   tagsEn?: string[];
   qualityNote?: string;
@@ -613,36 +619,71 @@ function computeQualityFlags(params: {
   return flags;
 }
 
-/**
- * Lists and analyzes every image & video inside `media-library/` with 0-LLM quality flags
- * (`low_res`, `non_16_9`, `duplicate`, `bad_name`, `untagged`, `ok`) merged with `local_library.json`.
- */
-export async function listArchiveItems(options: {
+const ARCHIVE_EVENT_LOOP_YIELD_EVERY = 30;
+
+async function yieldToEventLoop(onYield?: () => void): Promise<void> {
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  onYield?.();
+}
+
+interface ArchiveBaseScanSnapshot {
+  managedItems: ArchiveManagedItem[];
+  stats: ArchiveListStats;
+  categories: string[];
+  eras: string[];
+}
+
+const inFlightArchiveBasePromises = new Map<string, Promise<ArchiveBaseScanSnapshot>>();
+
+async function buildArchiveBaseSnapshot(options: {
   mediaLibraryRoot: string;
   localLibraryJsonPath: string;
-  filters?: ArchiveListFilters;
-}): Promise<ArchiveListResponse> {
+  signal?: AbortSignal;
+  onEventLoopYield?: () => void;
+}): Promise<ArchiveBaseScanSnapshot> {
   const rootReal = getRealRoot(options.mediaLibraryRoot);
   const { items: indexedRecords } = readLocalLibraryDoc(options.localLibraryJsonPath);
 
   const byRelPath = new Map<string, ArchiveLibraryRecord>();
-  for (const rec of indexedRecords) {
+  for (let i = 0; i < indexedRecords.length; i++) {
+    const rec = indexedRecords[i];
     const recPath = getRecordPath(rec);
     if (!rec || !recPath) continue;
     const check = resolveStrictlyInsideMediaLibrary(rootReal, recPath);
     if (check.safe) {
       byRelPath.set(check.relPath.toLowerCase(), rec);
     }
+    if (i > 0 && i % 120 === 0) {
+      await yieldToEventLoop(options.onEventLoopYield);
+    }
   }
 
-  const diskFiles = scanMediaFilesRecursive(rootReal);
+  const throwIfAborted = () => {
+    if (options.signal?.aborted) {
+      const abortErr = new Error('Arşiv taraması iptal edildi.');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
+  };
+  throwIfAborted();
 
-  // Compute SHA-256 fingerprints to detect exact duplicates deterministically
+  const diskFiles = scanMediaFilesRecursive(rootReal);
+  throwIfAborted();
+
+  // Compute SHA-256 fingerprints to detect exact duplicates deterministically.
+  // v5.2.15: Skip disk hashing when local_library.json already has sha256 + matching sizeBytes!
   const hashCounts = new Map<string, number>();
   const fileHashes = new Map<string, string>();
-  for (const df of diskFiles) {
+  for (let i = 0; i < diskFiles.length; i++) {
+    throwIfAborted();
+    const df = diskFiles[i];
     const rec = byRelPath.get(df.relPath.toLowerCase());
-    let sha = typeof rec?.sha256 === 'string' && rec.sha256.length >= 16 ? rec.sha256 : '';
+    const recSizeMatches =
+      typeof rec?.sizeBytes !== 'number' || rec.sizeBytes <= 0 || rec.sizeBytes === df.sizeBytes;
+    let sha =
+      recSizeMatches && typeof rec?.sha256 === 'string' && rec.sha256.length >= 16
+        ? rec.sha256
+        : '';
     if (!sha && df.sizeBytes > 0) {
       try {
         sha = await computeFileSha256(df.absPath);
@@ -653,6 +694,9 @@ export async function listArchiveItems(options: {
     fileHashes.set(df.relPath.toLowerCase(), sha);
     if (sha) {
       hashCounts.set(sha, (hashCounts.get(sha) || 0) + 1);
+    }
+    if (i > 0 && i % ARCHIVE_EVENT_LOOP_YIELD_EVERY === 0) {
+      await yieldToEventLoop(options.onEventLoopYield);
     }
   }
 
@@ -670,14 +714,18 @@ export async function listArchiveItems(options: {
   const erasSet = new Set<string>();
   const visualCacheDoc = readVisualFingerprintCacheSync(rootReal);
 
-  for (const df of diskFiles) {
+  for (let i = 0; i < diskFiles.length; i++) {
+    throwIfAborted();
+    const df = diskFiles[i];
     const rec = byRelPath.get(df.relPath.toLowerCase());
     const cachedFp = visualCacheDoc.entries[df.relPath.toLowerCase()];
     const sha = fileHashes.get(df.relPath.toLowerCase()) || '';
     const isDuplicate = Boolean(sha && (hashCounts.get(sha) || 0) > 1);
 
-    let width = typeof rec?.width === 'number' && rec.width > 0 ? rec.width : 0;
-    let height = typeof rec?.height === 'number' && rec.height > 0 ? rec.height : 0;
+    const recSizeMatches =
+      typeof rec?.sizeBytes !== 'number' || rec.sizeBytes <= 0 || rec.sizeBytes === df.sizeBytes;
+    let width = recSizeMatches && typeof rec?.width === 'number' && rec.width > 0 ? rec.width : 0;
+    let height = recSizeMatches && typeof rec?.height === 'number' && rec.height > 0 ? rec.height : 0;
     if (df.mediaKind === 'image') {
       if (df.sizeBytes === 0) {
         width = 0;
@@ -723,7 +771,7 @@ export async function listArchiveItems(options: {
       : [];
     const descriptionTr = repairTurkishMojibake(String(rec?.descriptionTr || '').trim());
 
-    // Check broken/mojibake/semantic-hallucination status on RAW disk filename, RAW title, and tags before display repair
+    // Check broken/mojibake/semantic-hallucination/trailing-conjunction status on RAW disk filename, RAW title, and tags before display repair
     const badNameCheck = detectBrokenArchiveName({
       filename,
       titleTr: rawTitleTr,
@@ -798,6 +846,7 @@ export async function listArchiveItems(options: {
       ...(hasNonOfficialCategory ? { hasNonOfficialCategory: true } : {}),
       era,
       titleTr,
+      ...(descriptionTr ? { descriptionTr } : {}),
       tagsTr,
       tagsEn,
       qualityNote,
@@ -817,10 +866,15 @@ export async function listArchiveItems(options: {
       indexed: Boolean(rec),
       previewUrl: `/api/archive/file/${encodeURIComponent(id)}`,
     });
+
+    if (i > 0 && i % ARCHIVE_EVENT_LOOP_YIELD_EVERY === 0) {
+      await yieldToEventLoop(options.onEventLoopYield);
+    }
   }
 
-  // Merge 0-ms cached perceptual dHash similarity annotations (without spawning FFmpeg)
-  const visualSim = computeVisualSimilarityGroups(
+  // v5.2.15: Read cached grouped similarity results first (0ms cache hit), or compute asynchronously
+  // with Event-Loop yielding and persist back to visual_fingerprints.cache.json so subsequent calls are instant!
+  const visualSim = await computeVisualSimilarityGroupsAsync(
     managedItems.map((it) => ({
       relPath: it.relPath,
       mediaKind: it.mediaKind,
@@ -832,8 +886,24 @@ export async function listArchiveItems(options: {
       durationSec: it.durationSec,
     })),
     visualCacheDoc.entries,
-    visualCacheDoc.dismissedPairs
+    visualCacheDoc.dismissedPairs,
+    {
+      cacheDoc: visualCacheDoc,
+      signal: options.signal,
+      onYield: options.onEventLoopYield,
+    }
   );
+  if (
+    !visualSim.fromCache &&
+    !options.signal?.aborted &&
+    Object.keys(visualCacheDoc.entries).length > 0
+  ) {
+    await persistVisualSimilarityGroupsCache(rootReal, visualCacheDoc, {
+      cachedFingerprint: visualSim.cachedFingerprint,
+      cachedGroups: visualSim.groups,
+      cachedAnnotations: visualSim.annotationsByRelPath,
+    }).catch(() => undefined);
+  }
   for (const it of managedItems) {
     const ann = visualSim.annotationsByRelPath[it.relPath.toLowerCase()];
     if (ann) {
@@ -887,7 +957,47 @@ export async function listArchiveItems(options: {
     totalSizeBytes: managedItems.reduce((sum, i) => sum + i.sizeBytes, 0),
   };
 
-  let filteredItems = managedItems;
+  return {
+    managedItems,
+    stats,
+    categories: Array.from(categoriesSet).sort((a, b) => a.localeCompare(b, 'tr')),
+    eras: Array.from(erasSet).sort((a, b) => a.localeCompare(b, 'tr')),
+  };
+}
+
+/**
+ * Lists and analyzes every image & video inside `media-library/` with 0-LLM quality flags
+ * (`low_res`, `non_16_9`, `duplicate`, `bad_name`, `untagged`, `ok`) merged with `local_library.json`.
+ * v5.2.15: Uses cached visual similarity groups, skips redundant disk reads, yields to Event Loop,
+ * and deduplicates concurrent in-flight scans for the same archive root.
+ */
+export async function listArchiveItems(options: {
+  mediaLibraryRoot: string;
+  localLibraryJsonPath: string;
+  filters?: ArchiveListFilters;
+  signal?: AbortSignal;
+  onEventLoopYield?: () => void;
+}): Promise<ArchiveListResponse> {
+  const rootReal = getRealRoot(options.mediaLibraryRoot);
+  const dedupeKey = `${rootReal}|${path.resolve(options.localLibraryJsonPath)}`;
+
+  let baseSnapshot: ArchiveBaseScanSnapshot;
+  if (!options.signal && !options.onEventLoopYield) {
+    let inFlight = inFlightArchiveBasePromises.get(dedupeKey);
+    if (!inFlight) {
+      inFlight = buildArchiveBaseSnapshot(options).finally(() => {
+        if (inFlightArchiveBasePromises.get(dedupeKey) === inFlight) {
+          inFlightArchiveBasePromises.delete(dedupeKey);
+        }
+      });
+      inFlightArchiveBasePromises.set(dedupeKey, inFlight);
+    }
+    baseSnapshot = await inFlight;
+  } else {
+    baseSnapshot = await buildArchiveBaseSnapshot(options);
+  }
+
+  let filteredItems = baseSnapshot.managedItems;
   const filters = options.filters;
   if (filters) {
     const kind = String(filters.kind || '').trim().toLowerCase();
@@ -929,6 +1039,7 @@ export async function listArchiveItems(options: {
       filteredItems = filteredItems.filter((it) => {
         const haystack = [
           it.titleTr,
+          it.descriptionTr || '',
           it.filename,
           it.relPath,
           it.category,
@@ -946,9 +1057,9 @@ export async function listArchiveItems(options: {
 
   return {
     items: filteredItems,
-    stats,
-    categories: Array.from(categoriesSet).sort((a, b) => a.localeCompare(b, 'tr')),
-    eras: Array.from(erasSet).sort((a, b) => a.localeCompare(b, 'tr')),
+    stats: baseSnapshot.stats,
+    categories: baseSnapshot.categories,
+    eras: baseSnapshot.eras,
   };
 }
 
@@ -1056,6 +1167,9 @@ export async function updateArchiveItemMeta(options: {
   if (typeof options.patch.titleTr === 'string' && options.patch.titleTr.trim()) {
     target.titleTr = options.patch.titleTr.trim().slice(0, 140);
   }
+  if (typeof options.patch.descriptionTr === 'string') {
+    target.descriptionTr = repairTurkishMojibake(options.patch.descriptionTr.trim()).slice(0, 360);
+  }
   if (Array.isArray(options.patch.tagsTr)) {
     target.tagsTr = Array.from(
       new Set(options.patch.tagsTr.map((t) => String(t).trim()).filter(Boolean))
@@ -1099,6 +1213,7 @@ export async function renameArchiveItem(options: {
   input: ArchiveRenameInput;
   mediaLibraryRoot: string;
   localLibraryJsonPath: string;
+  skipFullListRefresh?: boolean;
 }): Promise<ArchiveRenameResult> {
   const cleanId = String(options.id || '').trim();
   if (!cleanId || cleanId.includes('..') || cleanId.includes('/') || cleanId.includes('\\') || cleanId.includes('\0')) {
@@ -1150,6 +1265,7 @@ export async function renameArchiveItem(options: {
 
     const dims = mediaKind === 'image' ? probeImageDimensionsSync(sourceAbsPath) : null;
     const sha = await computeFileSha256(sourceAbsPath).catch(() => '');
+    const stInit = fs.statSync(sourceAbsPath);
     const topFolder = sourceRelPath.includes('/') ? sourceRelPath.split('/')[0] : 'genel';
     const newRec: ArchiveLibraryRecord = {
       id: cleanId,
@@ -1162,6 +1278,7 @@ export async function renameArchiveItem(options: {
       titleTr: cleanTitleTr,
       tagsTr: [],
       tagsEn: [],
+      sizeBytes: stInit.size,
       width: dims?.width || 0,
       height: dims?.height || 0,
       orientation: dims && dims.width >= dims.height ? 'landscape' : 'unknown',
@@ -1223,29 +1340,69 @@ export async function renameArchiveItem(options: {
       throw new Error(`Hedef kategori klasörü güvenlik kontrolünden geçemedi: ${targetDirCheck.reason}`);
     }
 
-    let siblingNames: string[] = [];
-    try {
-      if (fs.existsSync(targetDirCheck.absPath)) {
-        const sameDir =
-          path.resolve(targetDirCheck.absPath).toLowerCase() ===
-          path.resolve(path.dirname(sourceAbsPath)).toLowerCase();
-        siblingNames = fs
-          .readdirSync(targetDirCheck.absPath)
-          .filter((name) => !sameDir || name.toLowerCase() !== oldFilename.toLowerCase());
+    const readSiblings = (): string[] => {
+      try {
+        if (fs.existsSync(targetDirCheck.absPath)) {
+          const sameDir =
+            path.resolve(targetDirCheck.absPath).toLowerCase() ===
+            path.resolve(path.dirname(sourceAbsPath)).toLowerCase();
+          return fs
+            .readdirSync(targetDirCheck.absPath)
+            .filter((name) => !sameDir || name.toLowerCase() !== oldFilename.toLowerCase());
+        }
+      } catch {
+        // ignore
       }
-    } catch {
-      siblingNames = [];
-    }
+      return [];
+    };
 
+    const siblingNames = readSiblings();
     const candidateFilename = buildCleanTurkishArchiveSlug(cleanTitleTr, ext, siblingNames);
     const destCandidate = path.join(targetDirCheck.absPath, candidateFilename);
-    const destCheck = resolveStrictlyInsideMediaLibrary(rootReal, destCandidate);
+    let destCheck = resolveStrictlyInsideMediaLibrary(rootReal, destCandidate);
     if (!destCheck.safe) {
       throw new Error(`Hedef dosya adı güvenlik kontrolünden geçemedi: ${destCheck.reason}`);
     }
 
     if (path.resolve(destCheck.absPath).toLowerCase() !== path.resolve(sourceAbsPath).toLowerCase()) {
-      await safeMoveFile(sourceAbsPath, destCheck.absPath);
+      try {
+        // Collision safety: if destination appeared concurrently, allocate a fresh unique suffix (_02, _03, ...)
+        if (fs.existsSync(destCheck.absPath)) {
+          const refreshedSiblings = [...readSiblings(), path.basename(destCheck.absPath)];
+          const uniqueFilename = buildCleanTurkishArchiveSlug(cleanTitleTr, ext, refreshedSiblings);
+          const uniqueCheck = resolveStrictlyInsideMediaLibrary(
+            rootReal,
+            path.join(targetDirCheck.absPath, uniqueFilename)
+          );
+          if (!uniqueCheck.safe) {
+            throw new Error(`Benzersiz hedef dosya adı güvenlik kontrolünden geçemedi: ${uniqueCheck.reason}`);
+          }
+          destCheck = uniqueCheck;
+        }
+        await safeMoveFile(sourceAbsPath, destCheck.absPath);
+      } catch (moveErr) {
+        const code = (moveErr as NodeJS.ErrnoException)?.code;
+        if (code === 'EEXIST' || code === 'EPERM' || code === 'EBUSY') {
+          const retrySiblings = [...readSiblings(), path.basename(destCheck.absPath)];
+          const fallbackName = buildCleanTurkishArchiveSlug(
+            `${cleanTitleTr}_${Date.now().toString().slice(-4)}`,
+            ext,
+            retrySiblings
+          );
+          const retryCheck = resolveStrictlyInsideMediaLibrary(
+            rootReal,
+            path.join(targetDirCheck.absPath, fallbackName)
+          );
+          if (!retryCheck.safe) {
+            throw moveErr;
+          }
+          await safeMoveFile(sourceAbsPath, retryCheck.absPath);
+          destCheck = retryCheck;
+        } else {
+          throw moveErr;
+        }
+      }
+
       // Clean up empty nested subfolders inside yeni_kategoriler/ (never removing yeni_kategoriler itself)
       const oldParent = path.dirname(sourceAbsPath);
       const oldParentLower = path.resolve(oldParent).toLowerCase();
@@ -1272,10 +1429,14 @@ export async function renameArchiveItem(options: {
   target.titleTr = cleanTitleTr;
   target.cleanName = path.basename(finalFilename, ext);
   target.category = resolvedCategory;
+  target.sizeBytes = lst.size;
   if (typeof options.input.era === 'string') {
     target.era = options.input.era.trim()
       ? normalizeApprovedArchiveEra(options.input.era.trim())
       : '';
+  }
+  if (typeof options.input.descriptionTr === 'string' && options.input.descriptionTr.trim()) {
+    target.descriptionTr = repairTurkishMojibake(options.input.descriptionTr.trim()).slice(0, 360);
   }
   if (Array.isArray(options.input.tagsTr)) {
     target.tagsTr = Array.from(
@@ -1294,11 +1455,76 @@ export async function renameArchiveItem(options: {
   items[idx] = target;
   await writeLocalLibraryDoc(options.localLibraryJsonPath, rawDoc, items);
 
-  const refreshed = await listArchiveItems({
-    mediaLibraryRoot: rootReal,
-    localLibraryJsonPath: options.localLibraryJsonPath,
-  });
-  const updated = refreshed.items.find((it) => it.id === cleanId);
+  let updated: ArchiveManagedItem | undefined;
+  if (options.skipFullListRefresh) {
+    const finalStat = fs.statSync(finalAbsPath);
+    const width = typeof target.width === 'number' ? target.width : 0;
+    const height = typeof target.height === 'number' ? target.height : 0;
+    const tagsTr = Array.isArray(target.tagsTr) ? target.tagsTr : [];
+    const tagsEn = Array.isArray(target.tagsEn) ? target.tagsEn : [];
+    const descriptionTr = typeof target.descriptionTr === 'string' ? target.descriptionTr : '';
+    const badCheck = detectBrokenArchiveName({
+      filename: finalFilename,
+      titleTr: cleanTitleTr,
+      relPath: finalRelPath,
+      tagsTr,
+      tagsEn,
+      descriptionTr,
+      category: resolvedCategory,
+    });
+    const qualityFlags = computeQualityFlags({
+      mediaKind,
+      width,
+      height,
+      isDuplicate: false,
+      isBadName: badCheck.isBroken,
+      category: resolvedCategory,
+      tagsTr,
+      tagsEn,
+    });
+    updated = {
+      id: cleanId,
+      relPath: finalRelPath,
+      filename: finalFilename,
+      mediaKind,
+      sizeBytes: finalStat.size,
+      mtimeMs: finalStat.mtimeMs,
+      width,
+      height,
+      aspectRatio: width > 0 && height > 0 ? Number((width / height).toFixed(3)) : null,
+      durationSec: typeof target.durationSec === 'number' ? target.durationSec : null,
+      category: resolvedCategory,
+      era: String(target.era || ''),
+      titleTr: cleanTitleTr,
+      ...(descriptionTr ? { descriptionTr } : {}),
+      tagsTr,
+      tagsEn,
+      qualityNote: String(target.qualityNote || ''),
+      qualityFlags,
+      hasProblem: qualityFlags.some(
+        (f) => f === 'corrupt' || f === 'low_res' || f === 'non_16_9' || f === 'duplicate'
+      ),
+      hasBadName: badCheck.isBroken,
+      ...(badCheck.isBroken ? { badNameReasons: badCheck.reasons } : {}),
+      isDuplicate: false,
+      ...(typeof target.deepAuditedAt === 'string' && target.deepAuditedAt
+        ? { deepAuditedAt: target.deepAuditedAt }
+        : {}),
+      ...(typeof target.deepAuditVersion === 'string' && target.deepAuditVersion
+        ? { deepAuditVersion: target.deepAuditVersion }
+        : {}),
+      sha256: String(target.sha256 || ''),
+      indexed: true,
+      previewUrl: `/api/archive/file/${encodeURIComponent(cleanId)}`,
+    };
+  } else {
+    const refreshed = await listArchiveItems({
+      mediaLibraryRoot: rootReal,
+      localLibraryJsonPath: options.localLibraryJsonPath,
+    });
+    updated = refreshed.items.find((it) => it.id === cleanId);
+  }
+
   if (!updated) {
     throw new Error('Yeniden adlandırılan arşiv öğesi tekrar okunamadı.');
   }
@@ -1311,6 +1537,264 @@ export async function renameArchiveItem(options: {
     newFilename: finalFilename,
     oldRelPath: sourceRelPath,
     newRelPath: finalRelPath,
+  };
+}
+
+export interface CleanArchiveNameItemResult {
+  id: string;
+  ok: boolean;
+  oldFilename: string;
+  newFilename: string;
+  titleTr: string;
+  category: string;
+  era: string;
+  renamedOnDisk: boolean;
+  reason?: string;
+  errorDetail?: string;
+}
+
+export interface CleanArchiveNamesBatchResult {
+  ok: true;
+  processedCount: number;
+  appliedCount: number;
+  remainingBadNamesCount: number;
+  modelUsed: string;
+  usedLlm: boolean;
+  aborted?: boolean;
+  suggestions: Array<{
+    id: string;
+    titleTr: string;
+    category: string;
+    era: string;
+    suggestedFilename: string;
+    tagsTr: string[];
+    reason: string;
+  }>;
+  applied: Array<{
+    id: string;
+    oldFilename: string;
+    newFilename: string;
+    titleTr: string;
+    category: string;
+    era: string;
+    renamedOnDisk: boolean;
+  }>;
+  results: CleanArchiveNameItemResult[];
+  errors: Array<{ id: string; reason: string; errorDetail: string }>;
+}
+
+/**
+ * v5.2.15: High-throughput bulk archive name cleaner without N× full-archive rescans.
+ * Reports exact `errorDetail` per failed/missing ID in both `results` and `errors`,
+ * yields periodically to Event Loop, and stops immediately on `signal.aborted`.
+ */
+export async function cleanArchiveNames(options: {
+  mediaLibraryRoot: string;
+  localLibraryJsonPath: string;
+  ids?: string[];
+  onlyBadNames?: boolean;
+  maxItems?: number;
+  apply?: boolean;
+  renameDiskFile?: boolean;
+  llmInvoker?: IntakeLlmInvoker;
+  parseJsonArray?: <T = Record<string, unknown>>(rawText: string) => T[];
+  signal?: AbortSignal;
+}): Promise<CleanArchiveNamesBatchResult> {
+  const rootReal = getRealRoot(options.mediaLibraryRoot);
+  const requestedIds = Array.isArray(options.ids)
+    ? options.ids.map((s) => String(s || '').trim()).filter(Boolean)
+    : [];
+  const onlyBadNames = options.onlyBadNames !== false;
+  const maxItems = Math.max(1, Math.min(25, Number(options.maxItems) || 12));
+  const applyChanges = options.apply !== false;
+  const renameDiskFile = options.renameDiskFile !== false;
+
+  const listed = await listArchiveItems({
+    mediaLibraryRoot: rootReal,
+    localLibraryJsonPath: options.localLibraryJsonPath,
+    signal: options.signal,
+  });
+
+  const itemById = new Map(listed.items.map((it) => [it.id, it]));
+  const results: CleanArchiveNameItemResult[] = [];
+  const errors: Array<{ id: string; reason: string; errorDetail: string }> = [];
+
+  let targets: ArchiveManagedItem[];
+  if (requestedIds.length > 0) {
+    targets = [];
+    for (const reqId of requestedIds) {
+      const found = itemById.get(reqId);
+      if (!found) {
+        const detail = `İstenen arşiv öğesi bulunamadı veya diskten silinmiş (${reqId}).`;
+        console.error(`[archive-clean-names] ${detail}`);
+        errors.push({ id: reqId, reason: detail, errorDetail: detail });
+        results.push({
+          id: reqId,
+          ok: false,
+          oldFilename: '',
+          newFilename: '',
+          titleTr: '',
+          category: '',
+          era: '',
+          renamedOnDisk: false,
+          reason: detail,
+          errorDetail: detail,
+        });
+      } else {
+        targets.push(found);
+      }
+    }
+  } else {
+    targets = onlyBadNames ? listed.items.filter((it) => it.hasBadName) : listed.items;
+  }
+
+  const totalMatchingBeforeBatch = targets.length;
+  const batchTargets = targets.slice(0, maxItems);
+
+  if (batchTargets.length === 0 || options.signal?.aborted) {
+    return {
+      ok: true,
+      processedCount: 0,
+      appliedCount: 0,
+      remainingBadNamesCount: Math.max(0, totalMatchingBeforeBatch),
+      modelUsed: '',
+      usedLlm: false,
+      ...(options.signal?.aborted ? { aborted: true } : {}),
+      suggestions: [],
+      applied: [],
+      results,
+      errors,
+    };
+  }
+
+  const existingByDir = new Map<string, string[]>();
+  for (const it of listed.items) {
+    const dirKey = path.dirname(it.relPath).toLowerCase();
+    const list = existingByDir.get(dirKey) || [];
+    list.push(it.filename);
+    existingByDir.set(dirKey, list);
+  }
+
+  const cleaned = await cleanArchiveItemNamesWithLlm({
+    items: batchTargets.map((it) => ({
+      id: it.id,
+      filename: it.filename,
+      titleTr: it.titleTr,
+      category: it.category,
+      era: it.era,
+      tagsTr: it.tagsTr,
+      tagsEn: it.tagsEn,
+      relPath: it.relPath,
+      existingFilenames: (existingByDir.get(path.dirname(it.relPath).toLowerCase()) || []).filter(
+        (fn) => fn.toLowerCase() !== it.filename.toLowerCase()
+      ),
+    })),
+    llmInvoker: options.llmInvoker,
+    parseJsonArray: options.parseJsonArray,
+    signal: options.signal,
+  });
+
+  const applied: CleanArchiveNamesBatchResult['applied'] = [];
+  let aborted = Boolean(options.signal?.aborted);
+
+  if (applyChanges && !aborted) {
+    for (let i = 0; i < cleaned.suggestions.length; i++) {
+      if (options.signal?.aborted) {
+        aborted = true;
+        break;
+      }
+      const sug = cleaned.suggestions[i];
+      const sourceItem = itemById.get(sug.id);
+      try {
+        const res = await renameArchiveItem({
+          id: sug.id,
+          input: {
+            titleTr: sug.titleTr,
+            category: sug.category,
+            era: sug.era,
+            tagsTr: sug.tagsTr,
+            renameDiskFile,
+          },
+          mediaLibraryRoot: rootReal,
+          localLibraryJsonPath: options.localLibraryJsonPath,
+          skipFullListRefresh: true,
+        });
+        applied.push({
+          id: sug.id,
+          oldFilename: res.oldFilename,
+          newFilename: res.newFilename,
+          titleTr: res.item.titleTr,
+          category: res.item.category,
+          era: res.item.era,
+          renamedOnDisk: res.renamedOnDisk,
+        });
+        results.push({
+          id: sug.id,
+          ok: true,
+          oldFilename: res.oldFilename,
+          newFilename: res.newFilename,
+          titleTr: res.item.titleTr,
+          category: res.item.category,
+          era: res.item.era,
+          renamedOnDisk: res.renamedOnDisk,
+          reason: sug.reason,
+        });
+      } catch (itemErr) {
+        const rawMsg =
+          itemErr instanceof Error ? itemErr.message : String(itemErr || 'Yeniden adlandırma hatası');
+        const errCode = (itemErr as NodeJS.ErrnoException)?.code;
+        const errorDetail = errCode ? `[${errCode}] ${rawMsg}` : rawMsg;
+        console.error(
+          `[archive-clean-names] Öğe işlenemedi id=${sug.id} file=${sourceItem?.filename || '?'}: ${errorDetail}`
+        );
+        errors.push({ id: sug.id, reason: errorDetail, errorDetail });
+        results.push({
+          id: sug.id,
+          ok: false,
+          oldFilename: sourceItem?.filename || '',
+          newFilename: sug.suggestedFilename || '',
+          titleTr: sug.titleTr,
+          category: sug.category,
+          era: sug.era,
+          renamedOnDisk: false,
+          reason: errorDetail,
+          errorDetail,
+        });
+      }
+
+      if (i > 0 && i % 8 === 0) {
+        await yieldToEventLoop();
+      }
+    }
+  } else if (!applyChanges) {
+    for (const sug of cleaned.suggestions) {
+      const sourceItem = itemById.get(sug.id);
+      results.push({
+        id: sug.id,
+        ok: true,
+        oldFilename: sourceItem?.filename || '',
+        newFilename: sug.suggestedFilename,
+        titleTr: sug.titleTr,
+        category: sug.category,
+        era: sug.era,
+        renamedOnDisk: false,
+        reason: sug.reason,
+      });
+    }
+  }
+
+  return {
+    ok: true,
+    processedCount: batchTargets.length,
+    appliedCount: applied.length,
+    remainingBadNamesCount: Math.max(0, totalMatchingBeforeBatch - batchTargets.length),
+    modelUsed: cleaned.modelUsed,
+    usedLlm: cleaned.usedLlm,
+    ...(aborted ? { aborted: true } : {}),
+    suggestions: cleaned.suggestions,
+    applied,
+    results,
+    errors,
   };
 }
 
@@ -2456,6 +2940,7 @@ export async function scanArchiveVisualDuplicates(options: {
   const listed = await listArchiveItems({
     mediaLibraryRoot: options.mediaLibraryRoot,
     localLibraryJsonPath: options.localLibraryJsonPath,
+    signal: options.signal,
   });
   const shaByRelPath = new Map<string, string>();
   for (const it of listed.items) {
@@ -2719,10 +3204,18 @@ export async function runDeepArchiveAudit(
   const decisionById = new Map(visionRes.decisions.map((d) => [d.id, d]));
   const unreadableSet = new Set(visionRes.unreadableIds);
 
-  const stampDeepAuditMark = async (item: ArchiveManagedItem, updatedRelPath?: string) => {
+  const stampDeepAuditMark = async (
+    item: ArchiveManagedItem,
+    updatedRelPath?: string,
+    descriptionTr?: string
+  ) => {
     const { rawDoc, items: libItems } = readLocalLibraryDoc(options.localLibraryJsonPath);
     const nowIso = new Date().toISOString();
     const targetRel = (updatedRelPath || item.relPath).toLowerCase();
+    const cleanDesc =
+      typeof descriptionTr === 'string' && descriptionTr.trim()
+        ? repairTurkishMojibake(descriptionTr.trim()).slice(0, 360)
+        : '';
     let idx = libItems.findIndex((rec) => {
       if (!rec) return false;
       if (rec.id === item.id) return true;
@@ -2744,8 +3237,10 @@ export async function runDeepArchiveAudit(
         category: item.category,
         era: item.era,
         titleTr: item.titleTr,
+        ...(cleanDesc ? { descriptionTr: cleanDesc } : {}),
         tagsTr: item.tagsTr,
         tagsEn: item.tagsEn,
+        sizeBytes: item.sizeBytes,
         width: item.width,
         height: item.height,
         ...(item.durationSec ? { durationSec: item.durationSec } : {}),
@@ -2758,6 +3253,8 @@ export async function runDeepArchiveAudit(
     } else {
       libItems[idx] = {
         ...libItems[idx],
+        ...(cleanDesc ? { descriptionTr: cleanDesc } : {}),
+        sizeBytes: item.sizeBytes || libItems[idx].sizeBytes,
         deepAuditedAt: nowIso,
         deepAuditVersion: DEEP_AUDIT_VERSION,
       };
@@ -2797,7 +3294,7 @@ export async function runDeepArchiveAudit(
     }
 
     if (dec.isConsistent) {
-      await stampDeepAuditMark(item);
+      await stampDeepAuditMark(item, undefined, dec.descriptionTr);
       verifiedCount += 1;
       details.push({
         id: item.id,
@@ -2821,12 +3318,14 @@ export async function runDeepArchiveAudit(
           category: dec.category,
           era: dec.era,
           tagsTr: dec.tagsTr,
+          ...(dec.descriptionTr ? { descriptionTr: dec.descriptionTr } : {}),
           renameDiskFile: true,
         },
         mediaLibraryRoot: rootReal,
         localLibraryJsonPath: options.localLibraryJsonPath,
+        skipFullListRefresh: true,
       });
-      await stampDeepAuditMark(renamed.item, renamed.newRelPath);
+      await stampDeepAuditMark(renamed.item, renamed.newRelPath, dec.descriptionTr);
       fixedCount += 1;
       details.push({
         id: item.id,
